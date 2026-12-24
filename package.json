@@ -5,6 +5,7 @@
   "keywords": ["ft8", "ham-radio", "amateur-radio", "wsjt-x", "decoder", "encoder"],
   "author": "Leo LY1H",
   "license": "GPL-3.0-only",
+  "repository": "github:Ulterior/express8js",
   "type": "module",
   "exports": {".": {"types": "./src/index.d.ts", "default": "./src/index.js"}},
   "types": "./src/index.d.ts",

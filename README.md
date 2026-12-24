@@ -19,9 +19,11 @@ the 54 test recordings, both print exactly the same results at every depth.
 
 ## Quick start
 
-You need [Node.js](https://nodejs.org) 18.3 or later. In this folder:
+You need [Node.js](https://nodejs.org) 18.3 or later, and git:
 
 ```sh
+git clone https://github.com/Ulterior/express8js
+cd express8js
 node bin/decode.js test/recordings/240822_182015.wav 2
 ```
 
@@ -34,11 +36,16 @@ test/recordings/240822_182015.wav, 2, F5OYA/P RX3VF R-09, 22.4, -10, 1.1, 1031.2
 elapsed 0.560 s
 ```
 
-`npm install -g .` installs the two programs as `express8js-decode` and `express8js-encode`.
+`npm install -g github:Ulterior/express8js` installs the two programs as `express8js-decode` and
+`express8js-encode`.
 
 ## Library
 
-In your own project, install this folder (`npm install path/to/express8js`), then:
+In your own project, whose `package.json` has `"type": "module"`:
+
+```sh
+npm install github:Ulterior/express8js
+```
 
 ```js
 import {readFileSync, writeFileSync} from 'node:fs';

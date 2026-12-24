@@ -1,4 +1,5 @@
 express8js - FT8 decoder and encoder in JavaScript
+https://github.com/Ulterior/express8js
 
 Copyright (C) 2026 Leo, LY1H
 
@@ -37,6 +38,6 @@ Under section 7(b) and 7(c) of the GNU General Public License, version 3, these 
 apply to the parts of express8js written by Leo, LY1H:
 
   - Copies and modified versions must keep the credits in this file, including the
-    links to express8c, express8 and WSJT-X.
+    links to express8js, express8c, express8 and WSJT-X.
   - Modified versions must be clearly marked as changed, and must not be presented as
     the original.
