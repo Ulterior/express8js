@@ -1,0 +1,5 @@
+# Git for Windows converts line endings by default, which breaks the reference files.
+* text=auto
+*.js text eol=lf
+test/expected/** text eol=lf
+*.wav binary

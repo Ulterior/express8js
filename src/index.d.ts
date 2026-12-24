@@ -1,0 +1,119 @@
+// Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+
+/** 12000 samples per second: 16-bit samples, or numbers from -1 to 1 */
+export type Samples = Int16Array | Float32Array | Float64Array | number[];
+
+export interface DecodeOptions {
+  /** how hard to search; default 2 */
+  depth?: 1 | 2 | 3;
+  /** band to search in Hz, for the lowest tone of a signal; default 200 to 4000, limits 100 and 4910 */
+  low?: number;
+  high?: number;
+  /** candidates within 10 Hz of this frequency are tried first; default 1500 */
+  qsoFreq?: number;
+  /** repeat the last stages with a corrected time refinement, which only adds messages; default false */
+  refineFix?: boolean;
+  /** use what is known about the contact to decode weaker signals; default false */
+  apriori?: boolean;
+  /** for apriori, and to recognise your callsign when it is sent as a hash */
+  myCall?: string;
+  hisCall?: string;
+  /** for apriori: 0 calling CQ or listening, 1 replying, 2 report, 3 roger report, 4 rogers, 5 sending 73 */
+  qsoState?: 0 | 1 | 2 | 3 | 4 | 5;
+}
+
+export interface Message {
+  message: string;
+  /** signal-to-noise ratio in dB in 2500 Hz, not below -24 */
+  snr: number;
+  /** start in seconds relative to the nominal start, 0.5 s into the slot */
+  dt: number;
+  /** of the lowest tone, in Hz */
+  freq: number;
+  /** strength of the synchronisation tones relative to the noise */
+  sync: number;
+  /** near 1 is a clean decode, near 0 or negative is more likely false */
+  quality: number;
+  /** type of a-priori information used, 0 if none */
+  ap: number;
+}
+
+/** The callsigns heard so far, which resolve callsigns that are sent as a hash. */
+export class Callsigns {
+  readonly size: number;
+  add(call: string): void;
+  /** the callsign as <CALL>, or <...> if it is not known; bits: 10, 12 or 22 */
+  find(hash: number, bits: number): string;
+  /** adds the entries of a saved table; returns how many */
+  load(text: string): number;
+  toString(): string;
+}
+
+export interface SyncCurve {
+  match: Float64Array;
+  /** number of the first bin; a bin is 3.125 Hz */
+  low: number;
+  threshold: number;
+}
+
+/** Decodes recordings. Keep it from slot to slot: it remembers the callsigns. */
+export class Decoder {
+  constructor(calls?: Callsigns);
+  calls: Callsigns;
+  sync: SyncCurve | null;
+  /** decodes one recording of 15 s that starts on the slot boundary */
+  decode(samples: Samples, options?: DecodeOptions): Message[];
+}
+
+/** decodes one recording with a new Decoder */
+export function decode(samples: Samples, options?: DecodeOptions): Message[];
+
+/** The message cannot be sent exactly as it is. */
+export class MessageError extends Error {
+  /** what a receiver would show, or null */
+  sent: string | null;
+}
+
+/** the 79 tones, 0 to 7 */
+export function messageTones(message: string): Uint8Array;
+
+/** The audio of a message: 12.64 s, from -1 to 1. Defaults: 1500 Hz, 12000 samples per second */
+export function encode(message: string, options?: {freq?: number, rate?: number}): Float32Array;
+
+/** reads a mono 16-bit WAV file */
+export function readWav(data: Uint8Array): {rate: number, samples: Int16Array};
+
+/** makes a 16-bit WAV file; one array per channel, from -1 to 1 */
+export function writeWav(channels: ArrayLike<number>[], rate: number): Buffer;
+
+export interface SpectrogramSettings {
+  low: number;
+  high: number;
+  darkest: number;
+  brightest: number;
+  rowPixels: number;
+  evenOut: boolean;
+  boxes: boolean;
+  labels: boolean;
+  ruler: boolean;
+  syncCurve: boolean;
+  syncMax: number;
+  syncHeight: number;
+}
+export const SPECTROGRAM_DEFAULTS: SpectrogramSettings;
+
+export interface Picture {
+  width: number;
+  height: number;
+  /** numbers of colours, row by row */
+  pixels: Uint8Array;
+  /** red, green and blue of each colour */
+  palette: Uint8Array;
+  levels: {freq: number, noise: number, mean: number, max: number}[];
+}
+type SpectrogramArguments = [samples: Samples, messages?: Message[], sync?: SyncCurve | null, settings?: Partial<SpectrogramSettings>];
+
+/** a picture of a recording, or null if there is nothing to draw */
+export function drawSpectrogram(...args: SpectrogramArguments): Picture | null;
+/** the same as a PNG file */
+export function spectrogramPng(...args: SpectrogramArguments): Buffer | null;

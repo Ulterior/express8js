@@ -1,0 +1,325 @@
+# express8js: FT8 decoder and encoder in JavaScript
+
+express8js decodes 15-second FT8 recordings and makes FT8 signals, in plain JavaScript for
+Node.js. There is nothing to compile, and it needs no other packages.
+
+It is a translation of [express8c](https://github.com/Ulterior/express8c), the C version. On
+the 54 test recordings, both print exactly the same results at every depth.
+
+**Contents:**
+[Quick start](#quick-start) ·
+[Library](#library) ·
+[Decoder program](#decoder-program) ·
+[Spectrogram](#spectrogram) ·
+[Encoder program](#encoder-program) ·
+[Speed](#speed) ·
+[Tests](#tests) ·
+[Troubleshooting](#troubleshooting) ·
+[License and credits](#license-and-credits)
+
+## Quick start
+
+You need [Node.js](https://nodejs.org) 18.3 or later. In this folder:
+
+```sh
+node bin/decode.js test/recordings/240822_182015.wav 2
+```
+
+```
+filename, index, message, sync, SNR, dr, freq, nap, qual
+test/recordings/240822_182015.wav, 0, UA3LID RW3DW KO84, 85.9, 4, 0.5, 908.9, 0, 1.00
+test/recordings/240822_182015.wav, 1, CQ G0FHM JO02, 26.4, 0, 0.5, 577.6, 0, 1.00
+test/recordings/240822_182015.wav, 2, F5OYA/P RX3VF R-09, 22.4, -10, 1.1, 1031.2, 0, 0.92
+...
+elapsed 0.560 s
+```
+
+`npm install -g .` installs the two programs as `express8js-decode` and `express8js-encode`.
+
+## Library
+
+In your own project, install this folder (`npm install path/to/express8js`), then:
+
+```js
+import {readFileSync, writeFileSync} from 'node:fs';
+import {Decoder, encode, readWav, writeWav} from 'express8js';
+
+const decoder = new Decoder();             // keep it from slot to slot: it remembers callsigns
+
+const {samples} = readWav(readFileSync('slot.wav'));     // 12000 samples per second, mono
+for (const {message, snr, dt, freq} of decoder.decode(samples, {depth: 2})) {
+  console.log(snr, dt.toFixed(1), freq, message);
+}
+
+writeFileSync('cq.wav', writeWav([encode('CQ G0ABC IO91', {freq: 1500, rate: 48000})], 48000));
+```
+
+`src/index.d.ts` has the types for TypeScript and for your editor.
+
+### `decoder.decode(samples, options)`
+
+`samples` is one 15-second slot, from the slot boundary on (seconds 0, 15, 30 or 45): 12000
+samples per second as an `Int16Array`, or as numbers from -1 to 1. A shorter recording is
+filled up with silence, and a longer one is cut.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `depth` | 2 | 1, 2 or 3: how hard to search, see [Depth](#depth) |
+| `low`, `high` | 200, 4000 | Band to search in Hz, for the lowest tone of a signal, from 100 to 4910 |
+| `qsoFreq` | 1500 | Signals within 10 Hz of this frequency are tried first |
+| `refineFix` | `false` | Find a few more signals on busy bands, see [below](#--refine-fix) |
+| `apriori` | `false` | Use what is known about your contact, see below |
+| `myCall`, `hisCall` | | Callsigns, for `apriori` |
+| `qsoState` | 0 | How far the contact has got, for `apriori` |
+
+It returns an array of messages in the order they were decoded, at most 200:
+
+| Field | Meaning |
+|---|---|
+| `message` | Decoded text |
+| `snr` | Signal-to-noise ratio in dB in 2500 Hz bandwidth, not below -24 |
+| `dt` | Start time in seconds relative to the nominal start, which is 0.5 s into the slot |
+| `freq` | Frequency of the lowest tone in Hz |
+| `sync` | Strength of the synchronisation tones relative to the noise |
+| `quality` | Near 1 is a clean decode, near 0 or negative is marginal and more likely false |
+| `ap` | Type of a-priori information used, 0 if none |
+
+`decode(samples, options)` does the same with a new decoder each time.
+
+### Known callsigns (`apriori`)
+
+When you wait for an answer, most of the next message is known already. With `apriori` the
+decoder uses that to find weaker signals near `qsoFreq`. In a test with 60 signals at
+-22.5 dB, it decoded 30 instead of 2.
+
+```js
+decoder.decode(samples, {apriori: true, myCall: 'LY1H', hisCall: 'K1ABC', qsoFreq: 1210, qsoState: 3});
+```
+
+| `qsoState` | You are | It looks for |
+|---|---|---|
+| 0 | calling CQ, or listening | `CQ`, and messages to you |
+| 1, 2 | replying, or sending a report | messages to you, and those from the other station |
+| 3, 4 | sending `R` and a report, or `RR73` | messages from the other station, and exactly `RRR`, `73` and `RR73` |
+| 5 | sending `73` | messages from the other station, `CQ`, and messages to you |
+
+### Other functions
+
+| Function | Does |
+|---|---|
+| `encode(message, {freq, rate})` | The audio of a message: 12.64 s, from -1 to 1. Start it 0.5 s after the slot boundary. |
+| `messageTones(message)` | The 79 tones, 0 to 7 |
+| `readWav(data)`, `writeWav(channels, rate)` | Mono 16-bit WAV files, or one array per channel for writing |
+| `spectrogramPng(samples, messages, decoder.sync, settings)` | A [picture](#spectrogram) as a PNG file |
+| `drawSpectrogram(…)` | The same as `{width, height, pixels, palette, levels}` |
+| `decoder.calls.toString()`, `decoder.calls.load(text)` | Save and load the [callsigns](#hashed-callsigns) |
+
+- `encode` and `messageTones` throw a `MessageError` if FT8 cannot send the text exactly. Its
+  `sent` is what a receiver would show.
+- Decoding takes a few tenths of a second, during which your program does nothing else. In a
+  server or an interactive program, do it in a worker thread:
+
+```js
+// decode-worker.js:  new Worker('./decode-worker.js'), then postMessage(samples)
+import {parentPort} from 'node:worker_threads';
+import {Decoder} from 'express8js';
+
+const decoder = new Decoder();
+parentPort.on('message', samples => parentPort.postMessage(decoder.decode(samples)));
+```
+
+## Decoder program
+
+```
+express8js-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--refine-fix]
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `<wav>` | required | Recording to decode: mono, 16-bit, 12000 samples per second |
+| `depth` | 1 | 1, 2 or 3: how hard to search |
+| `hashtable_file` | none | Remembers callsigns between runs, see [Hashed callsigns](#hashed-callsigns) |
+| `--png` | off | Draw a [spectrogram](#spectrogram) next to the WAV, with the extension `.png` |
+| `--png=FILE` | off | Draw it to `FILE` |
+| `--refine-fix` | off | Find a few more signals on busy bands |
+
+The two `--` options can stand anywhere. The others go by position, so to give a callsign
+file you must also give the depth. **The default depth of the program is 1, that of the library
+is 2.**
+
+To convert another recording with SoX:
+
+```sh
+sox input.wav -r 12000 -c 1 -b 16 slot.wav
+```
+
+### Output
+
+One line per message goes to standard output, after a header line. The columns are the fields
+of the [library](#decoderdecodesamples-options); `dr` is `dt`, `nap` is `ap` and `qual` is
+`quality`. At most 128 messages are printed. The line `elapsed ...` and all error messages go to
+standard error.
+
+### Depth
+
+| Depth | How it works | Decodes in the 54 test recordings |
+|---|---|---|
+| 1 | One stage, basic error correction | 343 |
+| 2 | Three stages, stronger error correction | 403 |
+| 3 | As 2, but also tries weaker candidates and harder error correction | 415 |
+
+### `--refine-fix`
+
+The original decoder has a small error in how it refines the start time of a signal. With this
+option the decoder first does its normal work and then repeats the later stages with the error
+corrected. New messages are added at the end of the list, and the normal results stay the same.
+It works at depth 2 and 3, takes about 40% longer and adds 1 message at depth 2 and 5 at depth 3
+in the 54 test recordings.
+
+### Hashed callsigns
+
+FT8 shortens some callsigns to a hash. The decoder can show such a callsign only if it has heard
+it in full before: `<...>` is not known, `<IK8HEQ>` was recognised. To remember callsigns from run
+to run, give a file name after the depth and use the same file for each slot, in order of time:
+
+```sh
+for w in slots/*.wav; do express8js-decode "$w" 2 calls.txt; done
+```
+
+The file is created if it does not exist. It is the same format as in the C version.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Decoded, even if no message was found, or the picture or callsign file could not be written |
+| 1 | The WAV file cannot be opened or has the wrong format |
+| 2 | No arguments, an unknown option or a wrong depth |
+
+## Spectrogram
+
+```sh
+node bin/decode.js test/recordings/241002_075830.wav 2 --png=busy.png
+```
+
+Frequency runs from left to right and time from top to bottom. Each message has a box around its
+signal and a label with its index and text. The white curve at the bottom is the synchronisation
+strength at each frequency, and the dotted line is the threshold for trying to decode.
+
+| Setting in the library | Environment variable | Default | Meaning |
+|---|---|---|---|
+| | `FT8_SPECTROGRAM` | | File name. Same as `--png=FILE`, and takes precedence over it. |
+| `low`, `high` | `FT8_SPEC_FMIN`, `FT8_SPEC_FMAX` | 0, 4000 | Frequency range in Hz, up to 6000. One pixel is 3.125 Hz. |
+| `darkest`, `brightest` | `FT8_SPEC_MIN`, `FT8_SPEC_MAX` | -8, 24 | Levels in dB, relative to the noise, of the darkest and brightest colour |
+| `rowPixels` | `FT8_SPEC_ROWPX` | 2 | Height in pixels of each 0.04 s, 1 to 8 |
+| `evenOut` | `FT8_SPEC_FLATTIME` | off | Evens out level changes over time, such as noise bursts |
+| `boxes`, `labels` | `FT8_SPEC_BOX`, `FT8_SPEC_LABELS` | on | Boxes and labels. `FT8_SPEC_MARKS=0` hides both. |
+| `syncCurve` | `FT8_SPEC_SYNC` | on | The curve at the bottom |
+| `syncMax`, `syncHeight` | `FT8_SPEC_SYNCMAX`, `FT8_SPEC_SYNCH` | 6, 90 | Value at the top of the curve, and its height in pixels |
+| `ruler` | `FT8_SPEC_RULER` | on | The frequency scale |
+| | `FT8_SPEC_DEBUG` | | File for a table of levels: column, Hz, noise, mean, maximum |
+
+For on and off in the environment, use 1 and 0.
+
+## Encoder program
+
+`ft8` writes one message, and `multift8` writes many at different frequencies:
+
+```
+express8js-encode ft8      [options] <out.wav> <message>
+express8js-encode multift8 [options] <out.wav> <messages.txt>
+```
+
+```sh
+node bin/encode.js ft8 -r 12000 -b 1500 one.wav "CQ G0ABC IO91"
+node bin/decode.js one.wav
+```
+
+| Option | Default | Used by | Meaning |
+|---|---|---|---|
+| `-r`, `--sample-rate N` | 48000 | both | 12000 or 48000. **The decoder needs 12000.** |
+| `-b`, `--baseband F` | 1500 (`ft8`), 235 (`multift8`) | both | Frequency of the lowest tone in Hz, at least 51. For `multift8`, that of the first message. |
+| `--speedup N` | 1 | `ft8` | Play `N` times faster, by giving the file `N` times the sample rate |
+| `-c`, `--single-channel` | off | `multift8` | Mix all messages into one channel. **The decoder needs this.** |
+| `--spacing N` | 55 | `multift8` | Distance between messages in Hz. An FT8 signal is 50 Hz wide. |
+| `-v`, `--verbose` | off | both | Report progress on standard error |
+| `--help` | | both | Show the options |
+
+- Put the message in quotes. Without them, a report such as `-05` is taken as an option.
+- FT8 has fixed message forms, such as `CQ G0ABC IO91`, `K1ABC W9XYZ -05` and `K1ABC W9XYZ RR73`.
+  Any other text can have at most 13 characters: `TNX BOB 73 GL`. If FT8 cannot send the message
+  exactly, no file is written, and the program shows what would have been sent.
+- `multift8` reads one message per line, at most 254. `-` reads them from standard input.
+- An existing file is never overwritten. `-` as the file name writes the WAV to standard output.
+- The signal starts at the first sample, so the decoder shows a `dr` of -0.5.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | File written, or help shown |
+| 1 | Wrong option or value, or the output file already exists |
+| 2 | No arguments, or neither `ft8` nor `multift8` |
+| 51 | The message cannot be sent as FT8 |
+| 60 | The output file cannot be written |
+| 70 | The message file cannot be read |
+| 255 | The message file has no messages, or more than 254 |
+
+## Speed
+
+Average per recording for the 54 test recordings, on one core of a server:
+
+| | Depth 1 | Depth 2 | Depth 3 |
+|---|---|---|---|
+| Library, once it has warmed up | 0.15 s | 0.27 s | 0.52 s |
+
+The program takes about 0.3 s more, for starting Node.js and for the first run of the code, which
+is always slower. A decoder that stays in memory uses about 110 MB. If you need more speed,
+[express8c](https://github.com/Ulterior/express8c) is about 5 to 10 times faster.
+
+## Tests
+
+```sh
+npm test
+```
+
+The tests decode the 54 recordings in `test/recordings` at depth 2 and 3 and compare them with the
+reference results in `test/expected`: those of the original express8 decoder at depth 2, and of its
+C version at depth 3. They also send every form of message through the encoder and back, and check
+the programs. Tested with Node.js 18, 20 and 22.
+
+`src/constants.js` holds the constants: protocol values, decoder settings, message fields and exit
+codes.
+
+## Troubleshooting
+
+| You see | Do this |
+|---|---|
+| `expected 12000 Hz, got 48000` | Convert the recording. For a file from the encoder, use `-r 12000`. |
+| `need mono 16-bit PCM` | Convert the recording. For `multift8`, use `-c`. |
+| `not a WAV file` | The file is in another format, such as MP3 or FLAC. Convert it. |
+| No messages, no error | Check that the recording starts on the slot boundary. Look at the signals with `--png`, and try depth 2 or 3. |
+| `<...>` in messages | Use a [callsign file](#hashed-callsigns), or keep the `Decoder`. |
+| `file ... already exists, not overwriting` | Delete the file or choose another name. |
+| `cannot encode message` | Shorten the message or use a standard form. |
+
+## License and credits
+
+Copyright (C) 2026 Leo, LY1H
+
+express8js is free software under the [GNU General Public License, version 3](LICENSE). It comes
+without any warranty.
+
+It is a translation of [express8c](https://github.com/Ulterior/express8c), which is a modified
+version of express8, an open-source FT8 encoder/decoder by Eric Urban (`hydrogen18`), hosted on
+[hydrogen18/express8 on Codeberg](https://codeberg.org/hydrogen18/express8). express8 wraps heavily
+modified source code from [WSJT-X](https://wsjt.sourceforge.io) 2.6.1 in a C layer.
+
+> The algorithms, source code, look-and-feel of WSJT-X and related programs, and protocol
+> specifications for the modes FSK441, FST4, FT8, JT4, JT6M, JT9, JT65, JTMS, QRA64, Q65,
+> MSK144 are Copyright (C) 2001-2023 by one or more of the following authors: Joseph
+> Taylor, K1JT; Bill Somerville, G4WJS; Steven Franke, K9AN; Nico Palermo, IV3NWV; Greg
+> Beam, KI7MT; Michael Black, W9MDB; Edson Pereira, PY2SDR; Philip Karn, KA9Q; and other
+> members of the WSJT Development Group.
+
+If you share a copy or your own version, keep these credits and links, publish it under the same
+license with its source code, and say clearly that you changed it. [NOTICE](NOTICE) has the exact
+terms.

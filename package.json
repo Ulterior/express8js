@@ -1,0 +1,15 @@
+{
+  "name": "express8js",
+  "version": "1.0.0",
+  "description": "FT8 decoder and encoder in plain JavaScript",
+  "keywords": ["ft8", "ham-radio", "amateur-radio", "wsjt-x", "decoder", "encoder"],
+  "author": "Leo LY1H",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "exports": {".": {"types": "./src/index.d.ts", "default": "./src/index.js"}},
+  "types": "./src/index.d.ts",
+  "bin": {"express8js-decode": "bin/decode.js", "express8js-encode": "bin/encode.js"},
+  "files": ["bin", "src", "NOTICE"],
+  "engines": {"node": ">=18.3"},
+  "scripts": {"test": "node --test"}
+}

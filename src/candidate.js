@@ -1,0 +1,387 @@
+// Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+// candidate.js -- demodulate and decode one candidate.
+import * as C from './constants.js';
+import {FFT} from './fft.js';
+import {beliefPropagation} from './bp.js';
+import {orderedStatistics} from './osd.js';
+import {encode} from './ldpc.js';
+import {baseCall, isStandardCall, messageType, pack, unpack} from './message.js';
+import {Callsigns} from './callsigns.js';
+
+const {COSTAS, COSTAS_ARRAYS, COSTAS_LEN, COSTAS_STEP, DATA_SYMBOLS, DOWN_FFT, DOWN_SAMPLES, DOWN_SYMBOL, LDPC_N, SYMBOLS,
+  SYMBOL_BITS, TAPER_BINS, TONES, TWO_PI} = C;
+
+export const FAILED_SYNC = 1, FAILED = 2;
+
+/** the 79 tones of a message */
+export function tonesOf(bits) {
+  const word = encode(bits), tones = new Uint8Array(SYMBOLS);
+  for (let a = 0; a < COSTAS_ARRAYS; a++) tones.set(COSTAS, a*COSTAS_STEP);
+  for (let k = 0; k < DATA_SYMBOLS; k++) {
+    const i = SYMBOL_BITS*k;
+    tones[dataSymbol(k)] = C.GRAY_MAP[4*word[i] + 2*word[i + 1] + word[i + 2]];
+  }
+  return tones;
+}
+/** where data symbol k is among the 79 symbols */
+const dataSymbol = k => k + COSTAS_LEN*(k < DATA_SYMBOLS/2 ? 1 : 2);
+
+// ---- the band of the candidate at 200 samples per second ---------------------------
+
+const PAD = 2*DOWN_SYMBOL;                 // zeros on both sides of the samples
+const re = new Float64Array(DOWN_SAMPLES + 2*PAD), im = new Float64Array(re.length);
+const fft = new FFT(DOWN_FFT);
+const taper = Float64Array.from({length: TAPER_BINS + 1}, (_, i) => (1 + Math.cos(i*TWO_PI/2/TAPER_BINS))/2);
+const DF = C.SAMPLE_RATE/C.BAND_FFT;
+
+/** Cuts the band f0 - 1.5 ... f0 + 8.5 tones out of the spectrum of the recording, moves
+ * f0 to zero and transforms back, into re and im. */
+function downsample(spectrum, f0) {
+  const zero = Math.round(f0/DF), first = Math.round((f0 - C.BAND_BELOW*C.BAUD)/DF), last = Math.round((f0 + C.BAND_ABOVE*C.BAUD)/DF);
+  const count = last - first + 1, below = zero - first;    // the first ones are negative frequencies
+  const {re: sr, im: si} = spectrum, xr = fft.inI, xi = fft.inR;         // swapped: the inverse transform
+  xr.fill(0, count - below, DOWN_FFT - below);
+  xi.fill(0, count - below, DOWN_FFT - below);
+  for (let q = 0; q < count; q++) {
+    const edge = Math.min(q, count - 1 - q), t = edge <= TAPER_BINS ? taper[TAPER_BINS - edge] : 1;
+    const i = q < below ? DOWN_FFT - below + q : q - below;
+    xr[i] = sr[first + q]*t;
+    xi[i] = si[first + q]*t;
+  }
+  fft.run(count - below, below);
+  const yr = fft.outI, yi = fft.outR, scale = 1/Math.sqrt(C.BAND_FFT*DOWN_FFT);
+  for (let i = 0; i < DOWN_SAMPLES; i++) { re[PAD + i] = yr[i]*scale; im[PAD + i] = yi[i]*scale; }
+}
+
+// ---- synchronisation ---------------------------------------------------------------
+
+// e^(-2 pi i t k/32) for tone t and sample k
+const toneR = new Float64Array(TONES*DOWN_SYMBOL), toneI = new Float64Array(TONES*DOWN_SYMBOL);
+for (let t = 0; t < TONES; t++) {
+  for (let k = 0; k < DOWN_SYMBOL; k++) {
+    toneR[t*DOWN_SYMBOL + k] = Math.cos(TWO_PI*t*k/DOWN_SYMBOL);
+    toneI[t*DOWN_SYMBOL + k] = -Math.sin(TWO_PI*t*k/DOWN_SYMBOL);
+  }
+}
+const inside = at => at >= 0 && at + DOWN_SYMBOL <= DOWN_SAMPLES;
+const LAST_START = DOWN_SAMPLES + DOWN_SYMBOL;
+
+/** The start among from ... to where the sync tones have the most power. Between two
+ * neighbouring starts each sum over 32 samples loses its first and gains one more. */
+function bestStart(from, to, least) {
+  const count = to - from + 1, power = new Float64Array(count);
+  for (let a = 0; a < COSTAS_ARRAYS; a++) {
+    for (let n = 0; n < COSTAS_LEN; n++) {
+      const at = from + (n + a*COSTAS_STEP)*DOWN_SYMBOL, row = COSTAS[n]*DOWN_SYMBOL;
+      if (at + count < 0 || at > LAST_START - count) continue;          // all of them outside
+      let zr = 0, zi = 0;
+      for (let k = 0, i = PAD + at; k < DOWN_SYMBOL; k++, i++) {
+        const c = toneR[row + k], s = toneI[row + k];
+        zr += re[i]*c - im[i]*s;
+        zi += re[i]*s + im[i]*c;
+      }
+      for (let k = 0; ; k++) {
+        if (inside(at + k)) power[k] += zr*zr + zi*zi;
+        if (k === count - 1) break;
+        const i = PAD + at + k, c = toneR[row + (k & 31)], s = toneI[row + (k & 31)];
+        const dr = re[i + DOWN_SYMBOL] - re[i], di = im[i + DOWN_SYMBOL] - im[i];
+        zr += dr*c - di*s;
+        zi += dr*s + di*c;
+      }
+    }
+  }
+  let best = least, start = least === 0 ? 0 : from;
+  for (let k = 0; k < count; k++) if (power[k] > best) { best = power[k]; start = from + k; }
+  return start;
+}
+
+const SIDES = (C.FREQ_OFFSETS - 1)/2;      // offsets on each side of 0
+const offsetR = new Float64Array((SIDES + 1)*DOWN_SYMBOL), offsetI = new Float64Array((SIDES + 1)*DOWN_SYMBOL);
+for (let f = 0; f <= SIDES; f++) {
+  for (let k = 0; k < DOWN_SYMBOL; k++) {
+    offsetR[f*DOWN_SYMBOL + k] = Math.cos(TWO_PI*f*C.FREQ_STEP*k/C.DOWN_RATE);
+    offsetI[f*DOWN_SYMBOL + k] = Math.sin(TWO_PI*f*C.FREQ_STEP*k/C.DOWN_RATE);
+  }
+}
+const shiftedR = new Float64Array(DOWN_SYMBOL), shiftedI = new Float64Array(DOWN_SYMBOL);
+
+/** The frequency offset, in steps, with the most power in the sync tones. Offsets f and -f
+ * share their sums with cos and sin. */
+function bestOffset(start) {
+  const power = new Float64Array(C.FREQ_OFFSETS);
+  for (let a = 0; a < COSTAS_ARRAYS; a++) {
+    for (let n = 0; n < COSTAS_LEN; n++) {
+      const at = start + (n + a*COSTAS_STEP)*DOWN_SYMBOL, row = COSTAS[n]*DOWN_SYMBOL;
+      if (!inside(at)) continue;
+      for (let k = 0, i = PAD + at; k < DOWN_SYMBOL; k++, i++) {
+        const c = toneR[row + k], s = toneI[row + k];
+        shiftedR[k] = re[i]*c - im[i]*s;
+        shiftedI[k] = re[i]*s + im[i]*c;
+      }
+      for (let f = 0; f <= SIDES; f++) {
+        let ar = 0, ai = 0, br = 0, bi = 0;
+        for (let k = 0, o = f*DOWN_SYMBOL; k < DOWN_SYMBOL; k++, o++) {
+          const c = offsetR[o], s = offsetI[o], x = shiftedR[k], y = shiftedI[k];
+          ar += x*c; ai += y*c; br += x*s; bi += y*s;
+        }
+        power[SIDES + f] += (ar + bi)**2 + (ai - br)**2;
+        if (f) power[SIDES - f] += (ar - bi)**2 + (ai + br)**2;
+      }
+    }
+  }
+  let best = 0, offset = 0;
+  for (let f = 0; f < C.FREQ_OFFSETS; f++) if (power[f] > best) { best = power[f]; offset = f - SIDES; }
+  return offset;
+}
+
+// ---- soft bits ---------------------------------------------------------------------
+
+const HALF = Math.SQRT1_2;
+const outR = new Float64Array(TONES), outI = new Float64Array(TONES);
+const twiddleR = new Float64Array(3*TONES), twiddleI = new Float64Array(3*TONES);
+for (let a = 1; a < 4; a++) {
+  for (let k = 0; k < TONES; k++) {
+    twiddleR[(a - 1)*TONES + k] = Math.cos(TWO_PI*a*k/DOWN_SYMBOL);
+    twiddleI[(a - 1)*TONES + k] = -Math.sin(TWO_PI*a*k/DOWN_SYMBOL);
+  }
+}
+const eightR = new Float64Array(TONES), eightI = new Float64Array(TONES);
+
+/** Amplitudes of the 8 tones of the symbol at i, into outR and outI: bins 0-7 of a DFT of
+ * 32 points, as 4 FFTs of 8 points and a sum with twiddle factors. */
+function symbolTones(i) {
+  for (let a = 0; a < 4; a++) {
+    const p = i + a;
+    const r0 = re[p], i0 = im[p], r1 = re[p + 4], i1 = im[p + 4], r2 = re[p + 8], i2 = im[p + 8], r3 = re[p + 12], i3 = im[p + 12];
+    const r4 = re[p + 16], i4 = im[p + 16], r5 = re[p + 20], i5 = im[p + 20], r6 = re[p + 24], i6 = im[p + 24], r7 = re[p + 28], i7 = im[p + 28];
+    const s0r = r0 + r4, s0i = i0 + i4, d0r = r0 - r4, d0i = i0 - i4, s1r = r1 + r5, s1i = i1 + i5, d1r = r1 - r5, d1i = i1 - i5;
+    const s2r = r2 + r6, s2i = i2 + i6, d2r = r2 - r6, d2i = i2 - i6, s3r = r3 + r7, s3i = i3 + i7, d3r = r3 - r7, d3i = i3 - i7;
+    const ar = s0r + s2r, ai = s0i + s2i, br = s1r + s3r, bi = s1i + s3i, cr = s0r - s2r, ci = s0i - s2i, dr = s1r - s3r, di = s1i - s3i;
+    eightR[0] = ar + br; eightI[0] = ai + bi; eightR[4] = ar - br; eightI[4] = ai - bi;
+    eightR[2] = cr + di; eightI[2] = ci - dr; eightR[6] = cr - di; eightI[6] = ci + dr;
+    const mr = (d1r - d3r)*HALF, mi = (d1i - d3i)*HALF, qr = (d1r + d3r)*HALF, qi = (d1i + d3i)*HALF;
+    const er = d0r + d2i, ei = d0i - d2r, fr = mr + qi, fi = mi - qr, gr = d0r - d2i, gi = d0i + d2r, hr = qi - mr, hi = -qr - mi;
+    eightR[1] = er + fr; eightI[1] = ei + fi; eightR[5] = er - fr; eightI[5] = ei - fi;
+    eightR[3] = gr + hr; eightI[3] = gi + hi; eightR[7] = gr - hr; eightI[7] = gi - hi;
+    if (a === 0) for (let k = 0; k < TONES; k++) { outR[k] = eightR[k]; outI[k] = eightI[k]; }
+    else for (let k = 0, w = (a - 1)*TONES; k < TONES; k++, w++) {
+      const c = twiddleR[w], s = twiddleI[w];
+      outR[k] += eightR[k]*c - eightI[k]*s;
+      outI[k] += eightR[k]*s + eightI[k]*c;
+    }
+  }
+}
+
+const tonePower = new Float64Array(SYMBOLS*TONES);
+const ampR = new Float64Array(SYMBOLS*TONES), ampI = new Float64Array(SYMBOLS*TONES);      // in the order of the bits they stand for
+function demodulateSymbol(start, k) {
+  const at = start + k*DOWN_SYMBOL, o = k*TONES;
+  if (inside(at)) symbolTones(PAD + at);
+  else { outR.fill(0); outI.fill(0); }
+  for (let t = 0; t < TONES; t++) {
+    const gray = C.GRAY_MAP[t];
+    tonePower[o + t] = outR[t]*outR[t] + outI[t]*outI[t];
+    ampR[o + t] = outR[gray];
+    ampI[o + t] = outI[gray];
+  }
+}
+
+/** Demodulates the 21 sync symbols; returns how many have their strongest tone in the
+ * right place. */
+function syncSymbols(start) {
+  let good = 0;
+  for (let a = 0; a < COSTAS_ARRAYS; a++) {
+    for (let n = 0; n < COSTAS_LEN; n++) {
+      const k = n + a*COSTAS_STEP, o = k*TONES;
+      demodulateSymbol(start, k);
+      let best = 0;
+      for (let t = 1; t < TONES; t++) if (tonePower[o + t] > tonePower[o + best]) best = t;
+      if (best === COSTAS[n]) good++;
+    }
+  }
+  return good;
+}
+
+const llr = Array.from({length: C.LLR_SETS}, () => new Float64Array(LDPC_N));
+const max = (a, b) => a > b ? a : b;
+/** The three bits of a tone number: the strongest pattern with the bit set, minus the
+ * strongest with it clear, from the largest power for each value of the number. ratio: gets
+ * the same relative to the larger one. */
+function bitMetrics(m, at, set, ratio, bit) {
+  const m0 = m[at], m1 = m[at + 1], m2 = m[at + 2], m3 = m[at + 3], m4 = m[at + 4], m5 = m[at + 5], m6 = m[at + 6], m7 = m[at + 7];
+  const a01 = max(m0, m1), a23 = max(m2, m3), a45 = max(m4, m5), a67 = max(m6, m7);
+  putMetric(max(a45, a67), max(a01, a23), set, ratio, bit);
+  putMetric(max(a23, a67), max(a01, a45), set, ratio, bit + 1);
+  putMetric(max(max(m1, m3), max(m5, m7)), max(max(m0, m2), max(m4, m6)), set, ratio, bit + 2);
+}
+function putMetric(one, zero, set, ratio, bit) {
+  if (bit >= LDPC_N) return;
+  const a = Math.sqrt(one), b = Math.sqrt(zero);
+  set[bit] = a - b;
+  if (ratio) ratio[bit] = a > b ? (a - b)/a : b > 0 ? (a - b)/b : 0;
+}
+/** scales the values to the same spread */
+function normalize(set) {
+  let sum = 0, squares = 0;
+  for (let i = 0; i < LDPC_N; i++) { sum += set[i]; squares += set[i]*set[i]; }
+  const mean = sum/LDPC_N, square = squares/LDPC_N, variance = square - mean*mean;
+  const scale = C.LLR_SCALE/Math.sqrt(variance > 0 ? variance : square);
+  for (let i = 0; i < LDPC_N; i++) set[i] *= scale;
+}
+
+const largest = new Float64Array(3*TONES); // for each symbol of a group and each of its tones
+/** Soft bits from the data symbols: for groups of 1, 2 and 3 symbols, the largest power of
+ * the sum of tone amplitudes over all tone patterns with a bit set, compared with the same
+ * for the bit clear. The largest powers are kept per tone of each symbol, which serves all
+ * its bits. A group that runs past the data borrows the next (sync) symbol, as in WSJT-X. */
+function softBits(start) {
+  for (let k = 0; k < DATA_SYMBOLS; k++) demodulateSymbol(start, dataSymbol(k));
+  const half = DATA_SYMBOLS/2, m = largest;
+  for (let h = 0; h < 2; h++) {
+    const first = dataSymbol(h*half), bit = h*half*SYMBOL_BITS;
+    for (let k = 0; k < half; k++) {
+      const o = (first + k)*TONES;
+      for (let t = 0; t < TONES; t++) m[t] = ampR[o + t]*ampR[o + t] + ampI[o + t]*ampI[o + t];
+      bitMetrics(m, 0, llr[0], llr[3], bit + SYMBOL_BITS*k);
+    }
+    for (let k = 0; k < half; k += 2) {
+      const o = (first + k)*TONES, p = o + TONES;
+      m.fill(-1);
+      for (let i = 0; i < TONES; i++) {
+        const xr = ampR[o + i], xi = ampI[o + i];
+        let most = -1;
+        for (let j = 0; j < TONES; j++) {
+          const a = xr + ampR[p + j], b = xi + ampI[p + j], v = a*a + b*b;
+          most = Math.max(v, most);
+          m[TONES + j] = Math.max(v, m[TONES + j]);
+        }
+        m[i] = most;
+      }
+      for (let n = 0; n < 2; n++) bitMetrics(m, n*TONES, llr[1], null, bit + SYMBOL_BITS*(k + n));
+    }
+    for (let k = 0; k < half; k += 3) {
+      const o = (first + k)*TONES, p = o + TONES, q = p + TONES;
+      const c0 = ampR[q], c1 = ampR[q + 1], c2 = ampR[q + 2], c3 = ampR[q + 3];
+      const c4 = ampR[q + 4], c5 = ampR[q + 5], c6 = ampR[q + 6], c7 = ampR[q + 7];
+      const d0 = ampI[q], d1 = ampI[q + 1], d2 = ampI[q + 2], d3 = ampI[q + 3];
+      const d4 = ampI[q + 4], d5 = ampI[q + 5], d6 = ampI[q + 6], d7 = ampI[q + 7];
+      let m0 = -1, m1 = -1, m2 = -1, m3 = -1, m4 = -1, m5 = -1, m6 = -1, m7 = -1;
+      m.fill(-1);
+      for (let i = 0; i < TONES; i++) {
+        let most = -1;
+        for (let j = 0; j < TONES; j++) {
+          const xr = ampR[o + i] + ampR[p + j], xi = ampI[o + i] + ampI[p + j];
+          const v0 = (xr + c0)**2 + (xi + d0)**2, v1 = (xr + c1)**2 + (xi + d1)**2, v2 = (xr + c2)**2 + (xi + d2)**2;
+          const v3 = (xr + c3)**2 + (xi + d3)**2, v4 = (xr + c4)**2 + (xi + d4)**2, v5 = (xr + c5)**2 + (xi + d5)**2;
+          const v6 = (xr + c6)**2 + (xi + d6)**2, v7 = (xr + c7)**2 + (xi + d7)**2;
+          m0 = Math.max(m0, v0); m1 = Math.max(m1, v1); m2 = Math.max(m2, v2); m3 = Math.max(m3, v3);
+          m4 = Math.max(m4, v4); m5 = Math.max(m5, v5); m6 = Math.max(m6, v6); m7 = Math.max(m7, v7);
+          const v = Math.max(Math.max(Math.max(v0, v1), Math.max(v2, v3)), Math.max(Math.max(v4, v5), Math.max(v6, v7)));
+          most = Math.max(most, v);
+          m[TONES + j] = Math.max(m[TONES + j], v);
+        }
+        m[i] = most;
+      }
+      m[2*TONES] = m0; m[2*TONES + 1] = m1; m[2*TONES + 2] = m2; m[2*TONES + 3] = m3;
+      m[2*TONES + 4] = m4; m[2*TONES + 5] = m5; m[2*TONES + 6] = m6; m[2*TONES + 7] = m7;
+      for (let n = 0; n < 3; n++) bitMetrics(m, n*TONES, llr[2], null, bit + SYMBOL_BITS*(k + n));
+    }
+  }
+  for (const set of llr) normalize(set);
+}
+
+// ---- a-priori information ------------------------------------------------------------
+
+/** What is known about messages from the state of the contact: for each AP type the known
+ * bits as {bits, known}. */
+export function aprioriMessages({myCall, hisCall, qsoState}) {
+  const calls = new Callsigns(), types = [], all = C.MSG_BITS;
+  const put = (type, message, known) => types.push({type, bits: pack(message, calls),
+    known: Uint8Array.from({length: LDPC_N}, (_, i) => known(i) ? 1 : 0)});
+  const typeBits = i => i >= C.I3_BIT && i < all;
+  for (const type of C.AP_TYPES[qsoState]) {
+    if (type === C.AP_CQ) { put(type, 'CQ K1ABC FN42', i => i < C.AP_CALL_BITS || typeBits(i)); continue; }
+    if (!myCall) continue;
+    // as they are sent: a callsign that does not fit the standard form is hashed
+    const mine = isStandardCall(myCall) ? myCall : `<${myCall}>`, message = end => `${mine} ${hisCall || C.AP_DUMMY_CALL} ${end}`;
+    if (messageType(pack(message('RRR'), calls)).i3 !== C.I3_STANDARD) continue;
+    if (type === C.AP_MYCALL) put(type, message('RRR'), i => i < C.AP_CALL_BITS || typeBits(i));
+    else if (!hisCall || !baseCall(hisCall)) continue;
+    else if (type === C.AP_BOTH_CALLS) put(type, message('RRR'), i => i < 2*C.AP_CALL_BITS || typeBits(i));
+    else put(type, message({[C.AP_RRR]: 'RRR', [C.AP_73]: '73', [C.AP_RR73]: 'RR73'}[type]), i => i < all);
+  }
+  return types;
+}
+
+const withKnown = new Float64Array(LDPC_N);
+/** the soft bits with the known ones made certain */
+function insertKnown({bits, known}) {
+  let most = 0;
+  for (let i = 0; i < LDPC_N; i++) most = Math.max(most, Math.abs(llr[0][i]));
+  for (let i = 0; i < LDPC_N; i++) withKnown[i] = known[i] ? C.AP_LLR_GAIN*most*(bits[i] ? 1 : -1) : llr[0][i];
+  return withKnown;
+}
+
+// ---- error correction ----------------------------------------------------------------
+
+const word = new Uint8Array(LDPC_N), sums = [new Float64Array(LDPC_N), new Float64Array(LDPC_N)];
+
+/** Finds the codeword for a set of soft bits and writes it to word. Returns the number of
+ * errors corrected and their weight, or null. */
+function correct(set, known, depth) {
+  const tries = depth === C.DEPTH_DEEP ? C.OSD_TRIES_DEEP : 0;
+  let errors = 0;
+  if (beliefPropagation(set, known, sums.slice(0, tries), word)) {
+    for (let i = 0; i < LDPC_N; i++) if (word[i] ? set[i] < 0 : set[i] > 0) errors++;
+  } else {
+    const sets = depth === C.DEPTH_FAST ? [] : tries ? sums : [set];
+    for (const s of sets) if ((errors = orderedStatistics(s, known, word)) > 0) break;
+    if (errors <= 0) return null;
+  }
+  let distance = 0;
+  for (let i = 0; i < LDPC_N; i++) if ((set[i] >= 0 ? 1 : 0) !== word[i]) distance += Math.abs(set[i]);
+  return errors > C.MAX_HARD_ERRORS || !word.includes(1) ? null : {errors, distance};
+}
+
+/** Signal-to-noise ratio in dB. noise: power of the noise in a bin of the sync search */
+function snrOf(tones, noise) {
+  let signal = 0;
+  for (let k = 0; k < SYMBOLS; k++) signal += tonePower[k*TONES + tones[k]];
+  const ratio = signal/noise/C.SNR_NOISE_SCALE - 1;
+  return 10*Math.log10(ratio > C.SNR_RATIO_MIN ? ratio : C.SNR_RATIO_FLOOR) - C.SNR_BANDWIDTH_DB;
+}
+
+/** Decodes one candidate.
+ *   spectrum: of the recording, {re, im}
+ *   freq, time: of the candidate; noise: see snrOf
+ *   context: {depth, calls, apriori, qsoFreq}, apriori from aprioriMessages() or null
+ * Returns {bits, tones, freq, time, snr, errors, distance, ap}, or {failed}, where failed is
+ * FAILED_SYNC, FAILED or 0 (may succeed if tried again). */
+export function decodeCandidate(spectrum, freq, time, noise, {depth, calls, apriori, qsoFreq}) {
+  downsample(spectrum, freq);
+  const nominal = Math.round((time + C.NOMINAL_START)*C.DOWN_RATE);
+  let start = bestStart(nominal - C.TIME_SEARCH, nominal + C.TIME_SEARCH, 0);
+  const offset = bestOffset(start);
+  if (offset) {
+    freq += offset*C.FREQ_STEP;
+    downsample(spectrum, freq);
+  }
+  start = bestStart(start - C.TIME_REFINE, start + C.TIME_REFINE, -1);
+  time = Math.fround((start - 1)*Math.fround(1/C.DOWN_RATE));          // see subtractSignal
+
+  const good = syncSymbols(start);
+  if (good <= C.SYNC_REJECT) return {failed: FAILED_SYNC};
+  softBits(start);
+  for (let pass = 0; pass < C.LLR_SETS + (apriori?.length ?? 0); pass++) {
+    const extra = pass < C.LLR_SETS ? null : apriori[pass - C.LLR_SETS];
+    if (extra && extra.type >= C.AP_BOTH_CALLS && Math.abs(freq - qsoFreq) > C.AP_WIDTH) continue;
+    const found = correct(extra ? insertKnown(extra) : llr[pass], extra && extra.known, depth);
+    if (!found) continue;
+    const bits = word.slice(0, C.MSG_BITS);
+    if (unpack(bits, calls, {learn: false}) === null) continue;
+    const tones = tonesOf(bits), snr = snrOf(tones, noise);
+    if (good <= C.SYNC_WEAK && snr < C.SNR_MIN) return {failed: 0};      // too weak to be believed
+    return {bits, tones, freq, time, snr: Math.max(snr, C.SNR_MIN), ...found, ap: extra ? extra.type : 0};
+  }
+  return {failed: apriori ? 0 : FAILED};
+}
