@@ -81,10 +81,19 @@ export function messageTones(message: string): Uint8Array;
 export function encode(message: string, options?: {freq?: number, rate?: number}): Float32Array;
 
 /** reads a mono 16-bit WAV file */
-export function readWav(data: Uint8Array): {rate: number, samples: Int16Array};
+export function readWav(data: Uint8Array | ArrayBuffer): {rate: number, samples: Int16Array};
 
 /** makes a 16-bit WAV file; one array per channel, from -1 to 1 */
-export function writeWav(channels: ArrayLike<number>[], rate: number): Buffer;
+export function writeWav(channels: ArrayLike<number>[], rate: number): Uint8Array;
+
+/** a whole recording at another sample rate; default 12000 */
+export function resample(samples: ArrayLike<number>, from: number, to?: number): Float32Array;
+
+/** the same for audio that arrives in pieces */
+export class Resampler {
+  constructor(from: number, to?: number);
+  process(samples: ArrayLike<number>): Float32Array;
+}
 
 export interface SpectrogramSettings {
   low: number;
@@ -99,6 +108,8 @@ export interface SpectrogramSettings {
   syncCurve: boolean;
   syncMax: number;
   syncHeight: number;
+  /** noise level of each column, from the levels of another picture */
+  noise: ArrayLike<number> | null;
 }
 export const SPECTROGRAM_DEFAULTS: SpectrogramSettings;
 
@@ -109,11 +120,13 @@ export interface Picture {
   pixels: Uint8Array;
   /** red, green and blue of each colour */
   palette: Uint8Array;
+  /** time in seconds in the middle of the first row; the next ones follow every 0.04 s */
+  start: number;
   levels: {freq: number, noise: number, mean: number, max: number}[];
 }
 type SpectrogramArguments = [samples: Samples, messages?: Message[], sync?: SyncCurve | null, settings?: Partial<SpectrogramSettings>];
 
 /** a picture of a recording, or null if there is nothing to draw */
 export function drawSpectrogram(...args: SpectrogramArguments): Picture | null;
-/** the same as a PNG file */
-export function spectrogramPng(...args: SpectrogramArguments): Buffer | null;
+/** the same as a PNG file; only in Node.js */
+export function spectrogramPng(...args: SpectrogramArguments): Uint8Array | null;

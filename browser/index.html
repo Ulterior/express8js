@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<!-- Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>express8js: FT8 decoder</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <section class="picture" aria-label="Spectrogram">
+      <div class="slotbar"><div id="progress"></div><div class="end" title="end of the transmission, 13.1 s"></div></div>
+      <canvas id="canvas"></canvas>
+      <p id="info">Load a recording, or listen to a receiver.</p>
+    </section>
+
+    <section class="side">
+      <header>
+        <h1>FT8 decoder</h1>
+        <time id="clock" title="your computer's clock, UTC"></time>
+        <button id="theme" type="button" aria-label="Switch between day and night" title="day or night"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button>
+      </header>
+      <div class="controls">
+        <button id="listen" type="button" class="main">Listen</button>
+        <label>to <select id="source">
+          <option value="mic">microphone</option>
+          <option value="tab">another tab</option>
+        </select></label>
+        <select id="device" aria-label="Sound input" hidden></select>
+        <span class="or">or</span>
+        <button id="open" type="button">Open recording…</button>
+        <button id="example" type="button">Example</button>
+        <input id="file" type="file" accept="audio/*,.wav" hidden>
+      </div>
+      <div class="controls">
+        <label>Depth <select id="depth">
+          <option value="1">1 – fast</option>
+          <option value="2" selected>2 – normal</option>
+          <option value="3">3 – deep</option>
+        </select></label>
+        <label><input id="boxes" type="checkbox" checked> boxes</label>
+        <label><input id="labels" type="checkbox" checked> labels</label>
+        <label><input id="ruler" type="checkbox" checked> ruler</label>
+      </div>
+      <p id="status" role="status">Ready</p>
+      <div class="messages">
+        <table>
+          <thead><tr><th>dB</th><th>DT</th><th>Hz</th><th>Message</th></tr></thead>
+          <tbody id="messages"><tr><td colspan="4" class="empty">No messages yet</td></tr></tbody>
+        </table>
+      </div>
+      <footer>
+        Everything runs in your browser; no sound leaves your computer.
+        <a href="https://github.com/Ulterior/express8js">express8js</a> by Leo LY1H, free software (GPL v3),
+        based on express8 by Eric Urban and on WSJT-X.
+      </footer>
+    </section>
+  </main>
+  <script src="express8js.js"></script>
+  <script src="page.js"></script>
+</body>
+</html>

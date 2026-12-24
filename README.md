@@ -1,7 +1,10 @@
 # express8js: FT8 decoder and encoder in JavaScript
 
 express8js decodes 15-second FT8 recordings and makes FT8 signals, in plain JavaScript for
-Node.js. There is nothing to compile, and it needs no other packages.
+Node.js and [browsers](#browser). There is nothing to compile, and it needs no other packages.
+A [demo page](#demo-page) decodes live from a receiver:
+
+![The demo page: a spectrogram with 22 decoded messages, and the list of the messages](browser/screenshot.png)
 
 It is a translation of [express8c](https://github.com/Ulterior/express8c), the C version. On
 the 54 test recordings, both print exactly the same results at every depth.
@@ -9,6 +12,8 @@ the 54 test recordings, both print exactly the same results at every depth.
 **Contents:**
 [Quick start](#quick-start) ·
 [Library](#library) ·
+[Browser](#browser) ·
+[Files to download](#files-to-download) ·
 [Decoder program](#decoder-program) ·
 [Spectrogram](#spectrogram) ·
 [Encoder program](#encoder-program) ·
@@ -36,15 +41,15 @@ test/recordings/240822_182015.wav, 2, F5OYA/P RX3VF R-09, 22.4, -10, 1.1, 1031.2
 elapsed 0.560 s
 ```
 
-`npm install -g github:Ulterior/express8js` installs the two programs as `express8js-decode` and
+`npm install -g express8js` installs the two programs as `express8js-decode` and
 `express8js-encode`.
 
 ## Library
 
-In your own project, whose `package.json` has `"type": "module"`:
+In your own project:
 
 ```sh
-npm install github:Ulterior/express8js
+npm install express8js
 ```
 
 ```js
@@ -61,7 +66,9 @@ for (const {message, snr, dt, freq} of decoder.decode(samples, {depth: 2})) {
 writeFileSync('cq.wav', writeWav([encode('CQ G0ABC IO91', {freq: 1500, rate: 48000})], 48000));
 ```
 
-`src/index.d.ts` has the types for TypeScript and for your editor.
+In a CommonJS project, use `const {Decoder} = require('express8js')`. The package has the types for
+TypeScript and for your editor. If you share a program that contains express8js, its
+[license](#license-and-credits) applies to the whole program.
 
 ### `decoder.decode(samples, options)`
 
@@ -116,8 +123,10 @@ decoder.decode(samples, {apriori: true, myCall: 'LY1H', hisCall: 'K1ABC', qsoFre
 |---|---|
 | `encode(message, {freq, rate})` | The audio of a message: 12.64 s, from -1 to 1. Start it 0.5 s after the slot boundary. |
 | `messageTones(message)` | The 79 tones, 0 to 7 |
-| `readWav(data)`, `writeWav(channels, rate)` | Mono 16-bit WAV files, or one array per channel for writing |
-| `spectrogramPng(samples, messages, decoder.sync, settings)` | A [picture](#spectrogram) as a PNG file |
+| `readWav(data)`, `writeWav(channels, rate)` | Mono 16-bit WAV files as bytes, or one array per channel for writing |
+| `resample(samples, from, to)` | Changes the sample rate, to 12000 if `to` is left out |
+| `new Resampler(from, to)` | The same for sound that arrives in pieces, see [Browser](#browser) |
+| `spectrogramPng(samples, messages, decoder.sync, settings)` | A [picture](#spectrogram) as a PNG file. Node.js only. |
 | `drawSpectrogram(…)` | The same as `{width, height, pixels, palette, levels}` |
 | `decoder.calls.toString()`, `decoder.calls.load(text)` | Save and load the [callsigns](#hashed-callsigns) |
 
@@ -134,6 +143,75 @@ import {Decoder} from 'express8js';
 const decoder = new Decoder();
 parentPort.on('message', samples => parentPort.postMessage(decoder.decode(samples)));
 ```
+
+## Browser
+
+### Demo page
+
+`browser/index.html` is an FT8 decoder in one page. Everything runs in the browser, and no sound
+leaves the computer. It can use:
+
+- **the microphone** or another sound input, for a receiver connected to the computer
+- **another browser tab**, for example with a WebSDR. Tick the box for the tab's sound when the
+  browser asks what to share. Only Chrome, Edge and similar browsers can do this.
+- **a recording**: drop it on the page. It can be a WAV file at any sample rate, or anything else
+  the browser can play, and is taken to start on the slot boundary.
+
+Double-click the file to open it, or put it on a web server. With HTTP the browser allows the
+microphone and tab sound only on `localhost`; anywhere else use HTTPS. To host it with GitHub
+Pages, choose *Settings → Pages → Deploy from a branch*, `main`, `/ (root)`. The page is then at
+`https://<user>.github.io/express8js/browser/`.
+
+The clock of the computer must be right to within about a second. Sound that arrives late, as from
+a WebSDR, has the same effect as a clock that is fast. In the test recordings, a delay of up to
+1.5 s costs a few percent of the messages, 2 s a quarter, and 2.5 s nearly all.
+
+The page was tested in Chromium 158, but not in Firefox and Safari.
+
+### In your own page
+
+`browser/express8js.js` is the library as one file. It sets the global variable `express8js`:
+
+```html
+<script src="express8js.js"></script>
+<script>
+  const decoder = new express8js.Decoder();
+  async function show(file) {              // a File from <input type="file">
+    const {samples} = express8js.readWav(await file.arrayBuffer());
+    for (const {snr, message} of decoder.decode(samples)) console.log(snr, message);
+  }
+</script>
+```
+
+With Vite, webpack, esbuild and the like, use `import {Decoder} from 'express8js'` as in Node.js.
+
+- Decode in a worker, so that the page does not stop meanwhile. A worker loads the same file with
+  `importScripts('express8js.js')`.
+- Browsers deliver sound at 44100 or 48000 samples per second. A `Resampler` converts it piece by
+  piece:
+
+```js
+const resampler = new express8js.Resampler(audioContext.sampleRate);
+const samples = resampler.process(piece);            // one channel, as a Float32Array
+```
+
+## Files to download
+
+Each of these files holds all the code it needs. They are attached to each
+[release](https://github.com/Ulterior/express8js/releases), and in the folder `dist` of the npm
+package. Each one also comes minified, about 60% smaller, as `express8js.min.js` and so on.
+
+| File | For |
+|---|---|
+| `express8js.js` | `<script>` tags and workers in browsers |
+| `express8js.browser.mjs` | `import` in browsers |
+| `express8js.mjs` | `import` in Node.js |
+| `express8js.cjs` | `require` in Node.js |
+| `express8js-decode.mjs` | The [decoder program](#decoder-program): `node express8js-decode.mjs slot.wav 2` |
+| `express8js-encode.mjs` | The [encoder program](#encoder-program) |
+
+To make them from the source code, run `npm install` once and `npm run build` after each change.
+That also updates `browser/express8js.js`.
 
 ## Decoder program
 
@@ -291,7 +369,7 @@ npm test
 The tests decode the 54 recordings in `test/recordings` at depth 2 and 3 and compare them with the
 reference results in `test/expected`: those of the original express8 decoder at depth 2, and of its
 C version at depth 3. They also send every form of message through the encoder and back, and check
-the programs. Tested with Node.js 18, 20 and 22.
+the programs, and the built files if there are any. Tested with Node.js 18, 20 and 22.
 
 `src/constants.js` holds the constants: protocol values, decoder settings, message fields and exit
 codes.

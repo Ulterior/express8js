@@ -4,20 +4,20 @@ import {SAMPLE_MAX} from './constants.js';
 
 const RIFF_LEN = 12, CHUNK_LEN = 8, FMT_LEN = 16, HEADER_LEN = 44, PCM = 1, BITS = 16, BYTES = 2;
 
-/** The samples and the sample rate of a WAV file with one channel, from a Buffer or
- * Uint8Array. Throws an Error if it is something else. */
+/** The samples and the sample rate of a WAV file with one channel, from a Uint8Array, Buffer
+ * or ArrayBuffer. Throws an Error if it is something else. */
 export function readWav(data) {
-  const bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-  const tag = at => bytes.toString('latin1', at, at + 4);
-  if (bytes.length < RIFF_LEN || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('not a WAV file');
+  const bytes = data instanceof ArrayBuffer ? new DataView(data) : new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const length = bytes.byteLength, tag = at => String.fromCharCode(...[0, 1, 2, 3].map(i => bytes.getUint8(at + i)));
+  if (length < RIFF_LEN || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('not a WAV file');
   let format = null, samples = new Int16Array(0);
-  for (let at = RIFF_LEN; at + CHUNK_LEN <= bytes.length;) {
-    const name = tag(at), size = bytes.readUInt32LE(at + 4), start = at + CHUNK_LEN;
-    if (name === 'fmt ' && start + FMT_LEN <= bytes.length) {
-      format = {channels: bytes.readUInt16LE(start + 2), rate: bytes.readUInt32LE(start + 4), bits: bytes.readUInt16LE(start + 14)};
+  for (let at = RIFF_LEN; at + CHUNK_LEN <= length;) {
+    const name = tag(at), size = bytes.getUint32(at + 4, true), start = at + CHUNK_LEN;
+    if (name === 'fmt ' && start + FMT_LEN <= length) {
+      format = {channels: bytes.getUint16(start + 2, true), rate: bytes.getUint32(start + 4, true), bits: bytes.getUint16(start + 14, true)};
     } else if (name === 'data') {
-      const count = Math.floor(Math.min(size, bytes.length - start)/BYTES);
-      samples = Int16Array.from({length: count}, (_, i) => bytes.readInt16LE(start + BYTES*i));
+      const count = Math.floor(Math.min(size, length - start)/BYTES);
+      samples = Int16Array.from({length: count}, (_, i) => bytes.getInt16(start + BYTES*i, true));
       break;
     }
     at = start + size + size % 2;
@@ -27,24 +27,29 @@ export function readWav(data) {
   return {rate: format.rate, samples};
 }
 
-/** A WAV file as a Buffer. channels: arrays of numbers from -1 to 1 */
+/** A WAV file as a Uint8Array. channels: arrays of numbers from -1 to 1 */
 export function writeWav(channels, rate) {
-  const count = Math.max(...channels.map(c => c.length)), size = count*channels.length*BYTES, out = Buffer.alloc(HEADER_LEN + size);
-  out.write('RIFF', 0, 'latin1');
-  out.writeUInt32LE(HEADER_LEN - CHUNK_LEN + size, 4);
-  out.write('WAVEfmt ', 8, 'latin1');
-  out.writeUInt32LE(FMT_LEN, 16);
-  out.writeUInt16LE(PCM, 20);
-  out.writeUInt16LE(channels.length, 22);
-  out.writeUInt32LE(rate, 24);
-  out.writeUInt32LE(rate*channels.length*BYTES, 28);
-  out.writeUInt16LE(channels.length*BYTES, 32);
-  out.writeUInt16LE(BITS, 34);
-  out.write('data', 36, 'latin1');
-  out.writeUInt32LE(size, 40);
+  const count = Math.max(...channels.map(c => c.length)), size = count*channels.length*BYTES;
+  const file = new Uint8Array(HEADER_LEN + size), out = new DataView(file.buffer);
+  const tag = (text, at) => [...text].forEach((c, i) => out.setUint8(at + i, c.charCodeAt(0)));
+  tag('RIFF', 0);
+  out.setUint32(4, HEADER_LEN - CHUNK_LEN + size, true);
+  tag('WAVEfmt ', 8);
+  out.setUint32(16, FMT_LEN, true);
+  out.setUint16(20, PCM, true);
+  out.setUint16(22, channels.length, true);
+  out.setUint32(24, rate, true);
+  out.setUint32(28, rate*channels.length*BYTES, true);
+  out.setUint16(32, channels.length*BYTES, true);
+  out.setUint16(34, BITS, true);
+  tag('data', 36);
+  out.setUint32(40, size, true);
   let at = HEADER_LEN;
   for (let i = 0; i < count; i++) {
-    for (const channel of channels) at = out.writeInt16LE(Math.trunc((channel[i] ?? 0)*SAMPLE_MAX), at);
+    for (const channel of channels) {
+      out.setInt16(at, Math.trunc(Math.min(Math.max(channel[i] ?? 0, -1), 1)*SAMPLE_MAX), true);
+      at += BYTES;
+    }
   }
-  return out;
+  return file;
 }

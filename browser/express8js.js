@@ -1,0 +1,3120 @@
+/*! express8js 1.0.0, FT8 decoder and encoder. Copyright (C) 2026 Leo, LY1H. License: GPL-3.0-only.
+ * Source code, license and credits: https://github.com/Ulterior/express8js */
+var createExpress8js = () => {
+var library = (function (exports) {
+  'use strict';
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // All constants of the decoder and the encoder.
+
+  // ==== 1  FT8 protocol ========================================================
+
+  // LDPC (174,91) code
+  const LDPC_N$1 = 174;                 // bits of a codeword
+  const LDPC_K = 91;                  // information bits: MSG_BITS + CRC_BITS
+  const LDPC_M = 83;                  // parity bits
+  const BIT_CHECKS = 3;               // parity checks of each bit
+  const CHECK_BITS = 7;               // bits of each parity check (some have 6)
+  const MSG_BITS = 77;
+  const CRC_BITS = 14;
+  const CRC_POLYNOMIAL = 0x2757;      // without its highest term
+  const CRC_INPUT_BITS = 82;          // the message and 5 zeros
+
+  // the 79 symbols: Costas 7, data 29, Costas 7, data 29, Costas 7
+  const SYMBOLS$1 = 79;
+  const DATA_SYMBOLS$1 = 58;
+  const COSTAS$1 = [3, 1, 4, 0, 6, 5, 2];
+  const COSTAS_LEN$1 = 7;
+  const COSTAS_ARRAYS$1 = 3;
+  const COSTAS_STEP$1 = 36;             // symbols from one Costas array to the next
+
+  // 8-FSK with Gaussian shaping
+  const TONES$1 = 8;
+  const SYMBOL_BITS$1 = 3;              // bits per data symbol
+  const GRAY_MAP = [0, 1, 3, 2, 5, 6, 4, 7];
+  const BAUD = 6.25;                  // symbols per second, and Hz between tones
+  const GFSK_BT = 2.0;                // bandwidth-time product of the pulse
+  const PULSE_SYMBOLS = 3;            // symbols that a pulse extends over
+  const RAMP_FRACTION = 8;            // 1/8 symbol of fade-in and fade-out
+  const NOMINAL_START = 0.5;          // s: a signal starts this long after the slot
+
+  // ==== 2  audio and transforms ================================================
+
+  const TWO_PI$1 = 2*Math.PI;
+  const SAMPLE_RATE = 12000;
+  const SLOT_SAMPLES = 180000;        // 15 s
+  const SYMBOL_SAMPLES = 1920;        // SAMPLE_RATE/BAUD
+  const SIGNAL_SAMPLES = SYMBOLS$1*SYMBOL_SAMPLES;
+
+  // candidates are demodulated at 200 samples per second
+  const DOWN = 60;                    // SAMPLE_RATE/200
+  const DOWN_RATE = SAMPLE_RATE/DOWN;
+  const DOWN_SYMBOL$1 = 32;             // samples per symbol
+  const DOWN_FFT$1 = 3200;              // 16 s
+  const DOWN_SAMPLES$1 = 2812;          // samples used; later ones count as empty
+  const TAPER_BINS$1 = 100;             // tapered bins at each edge of the band
+  const BAND_BELOW = 1.5;             // the band cut out for a signal, in tones
+  const BAND_ABOVE = 8.5;             //   below and above its lowest tone
+
+  // spectra for the sync search and the noise baseline
+  const SPEC_FFT$1 = 3840;              // 2*SYMBOL_SAMPLES
+  const SPEC_BINS$1 = 1920;
+  const SPEC_DF$1 = 3.125;              // Hz per bin
+  const SYMBOL_STEPS = 4;             // spectra per symbol
+  const SPEC_STEP$1 = SYMBOL_SAMPLES/SYMBOL_STEPS;
+  const SYNC_SPECTRA = 372;           // (SLOT_SAMPLES - SYMBOL_SAMPLES)/SPEC_STEP + 1
+  const BASE_SPECTRA = 92;            // for the baseline: half-overlapped
+  const SPEC_SCALE = 1/90000;
+  const WINDOW_SCALE = 300;
+  const NUTTALL = [0.3635819, -0.4891775, 0.1365995, -0.0106411];
+
+  // spectrum of the whole recording: 16 s, 1/16 Hz per bin
+  const BAND_FFT = 192000;
+  const BAND_BLOCK = 16;              // bins per block (1 Hz) of the change record
+  const BAND_MAX_BIN = 80384;         // bins kept (5024 Hz; the band ends below)
+  const BAND_BLOCKS = BAND_MAX_BIN/BAND_BLOCK;
+  const BAND_ALIGN = 256;             // the kept band starts and ends at multiples
+
+  // change of the sample rate: up to 5 kHz pass, and nothing above 7 kHz is folded back into them
+  const RESAMPLE_CROSSINGS = 16;     // zero crossings of the sinc function on each side
+  const RESAMPLE_BETA = 8;           // of the Kaiser window
+
+  // signal subtraction
+  const FILTER_LEN = 4000;            // length of the low-pass filter
+  const SUB_BLOCK = 16;               // its output is computed every 16th sample
+  const SUB_BLOCKS = SIGNAL_SAMPLES/SUB_BLOCK;
+  const FILTER_BLOCKS = FILTER_LEN/SUB_BLOCK;
+  const PHASE_BLOCK = 32;             // samples per phase block
+  const PULSE_FLAT = 1e-9;            // a pulse counts as over when its phase is this near to its end
+  const TRIALS = 3;                   // start times compared by the refinement
+  const TRIAL_STEP = 90;              // samples between them
+  const TRIAL_FFT = 45000;            // half the real FFT that measures the rest ...
+  const TRIAL_FFT_FIX = 90000;        //   ... and with the corrected refinement
+
+  // ==== 3  decoder settings ====================================================
+
+  const DEPTH_FAST = 1;
+  const DEPTH_NORMAL = 2;
+  const DEPTH_DEEP = 3;
+
+  // the middle stage uses the first 13.5 s of the audio
+  const MIDDLE_SAMPLES = 47*3456;
+  const EARLY_MAX_DT = 0.396;         // s: later signals are not complete at the middle stage
+  const PASSES_FAST = 2;              // passes per stage at depth 1 ...
+  const PASSES_FULL = 3;              //   ... and at depths 2 and 3
+  const MAX_PASSES = 10;              // searches per recording
+
+  // band searched, Hz
+  const BAND_LOW = 200;
+  const BAND_HIGH = 4000;
+  const BAND_LOW_LIMIT = 100;         // the decoder cannot go beyond these
+  const BAND_HIGH_LIMIT = 4910;
+  const BAND_MIN_WIDTH = 100;
+  const BAND_MARGIN_LOW = 20;         // spectrum kept beyond the band
+  const BAND_MARGIN_HIGH = 70;
+  const QSO_FREQ = 1500;              // tried first ...
+  const QSO_NEAR = 10;                //   ... with everything this near to it
+
+  // sync search: lags in spectra (1/4 symbol)
+  const SYNCMIN_EARLY = 2.0;          // threshold for candidates
+  const SYNCMIN_NORMAL = 1.6;
+  const SYNCMIN_DEEP = 1.3;
+  const SYNC_LAG_MAX = 62;
+  const SYNC_LAG_NEAR = 10;
+  const SYNC_LAG_START = 12;          // lag 0 is a start 0.5 s into the slot
+  const SYNC_PERCENTILE = 0.40;       // the bin that stands for no signal
+  const MAX_PRE_CANDIDATES = 1000;    // candidates before duplicates are removed
+  const MAX_CANDIDATES = 600;         //   ... and after
+  const DUP_FREQ = 4.0;               // two candidates nearer than this in Hz ...
+  const DUP_TIME = 0.04;              //   ... and s are one
+
+  // one candidate
+  const TIME_SEARCH = 10;             // 5 ms steps, first search ...
+  const TIME_REFINE = 4;              //   ... and second
+  const FREQ_OFFSETS = 11;            // frequency offsets tried ...
+  const FREQ_STEP = 0.5;              //   ... this far apart in Hz
+  const FREQ_SEARCH = 2.5;            // the largest one
+  const SYNC_REJECT = 6;              // with at most this many good sync symbols a
+                                             // candidate is given up
+  const SYNC_WEAK = 10;               // with at most this many it needs SNR_MIN
+  const LLR_SETS = 4;                 // sets of soft bits: 1, 2, 3 symbols, ratios
+  const LLR_SCALE = 2.83;
+  const LLR_LIMIT = 3.0e38;           // anything larger is no number
+  const MAX_HARD_ERRORS = 36;
+  const SNR_MIN = -24;                // dB
+  const SNR_BANDWIDTH_DB = 27;        // from a tone's bandwidth to 2500 Hz
+  const SNR_NOISE_SCALE = 3.0e6;
+  const SNR_RATIO_MIN = 0.1;          // below this ...
+  const SNR_RATIO_FLOOR = 0.001;      //   ... the ratio counts as this
+  const QUAL_SCALE = 60;              // quality = 1 - (errors + distance)/60
+  const REUSE_CHANGE = 1e-8;          // a failed candidate is tried again if its band
+                                             // changed by more than this share of its energy
+
+  // noise baseline
+  const BASE_SEGMENTS = 10;
+  const BASE_PERCENTILE = 10;
+  const BASE_TERMS = 5;               // of the polynomial
+  const BASE_POINTS = 1000;
+  const BASE_RAISE_DB = 0.65;
+  const BASE_REF_DB = 40;
+  const FIT_MIN_POWER = 1e-20;        // a term is left out if its mean square over the
+                                             // points is no more than this
+
+  // belief propagation
+  const BP_MAX_ITER = 30;
+  const BP_STALL = 5;                 // give up after this many rounds without gain
+  const BP_MIN_ITER = 10;             //   ... but not before this one
+  const BP_MIN_CHECKS = 15;           //   ... nor with so few checks unsatisfied
+
+  // ordered-statistics decoding
+  const OSD_TRIES_DEEP = 2;           // sets of soft bits tried at depth 3
+  const OSD_PIVOT_EXTRA = 20;         // columns past LDPC_K searched for a pivot
+  const OSD_TEST_BITS = 40;           // parity bits looked at first ...
+  const OSD_MAX_ERRORS = 12;          //   ... and the most errors allowed in them
+  const OSD_HASH_BITS = 14;           // parity bits hashed to find triples
+
+  // a-priori decoding: the types of known message
+  const AP_CQ = 1;                    // CQ ??? ???
+  const AP_MYCALL = 2;                // MyCall ??? ???
+  const AP_BOTH_CALLS = 3;            // MyCall DxCall ???
+  const AP_RRR = 4;                   // MyCall DxCall RRR
+  const AP_73 = 5;
+  const AP_RR73 = 6;
+  const AP_TYPES = [                  // tried in each QSO state
+    [AP_CQ, AP_MYCALL], [AP_MYCALL, AP_BOTH_CALLS], [AP_MYCALL, AP_BOTH_CALLS],
+    [AP_BOTH_CALLS, AP_RRR, AP_73, AP_RR73], [AP_BOTH_CALLS, AP_RRR, AP_73, AP_RR73],
+    [AP_BOTH_CALLS, AP_CQ, AP_MYCALL]];
+  const AP_WIDTH = 75;                // Hz around the QSO frequency
+  const AP_LLR_GAIN = 1.01;
+  const AP_CALL_BITS = 29;            // a callsign and its /R or /P
+  const AP_DUMMY_CALL = 'KA1ABC';     // stands for an unknown second callsign
+
+  const MAX_DECODES = 200;            // messages kept per recording
+
+  // ==== 4  text and callsigns ==================================================
+
+  const MSG_LEN = 37;                 // characters of a message
+  const WORD_LEN = 13;                // a callsign, with room for < and >
+  const CALL_LEN = 11;                // the longest callsign
+  const BASE_CALL_LEN = 6;            // a callsign without prefix or suffix
+  const MIN_CALL_LEN = 3;
+  const FREE_TEXT_LEN = 13;
+
+  // callsign memory
+  const HASH10 = 10;
+  const HASH12 = 12;
+  const HASH22 = 22;
+  const MAX_CALLS = 1000;             // callsigns with a 22-bit hash
+  const HASH_MULTIPLIER = 47055833459n;
+  const HASH_CHARS = ' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ/';
+  const HASH_FILE_HEADER = '# express8c hashtable v1';     // the same file as the C version's
+
+  const CALL_CHARS_1 = ' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const CALL_CHARS_2 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const CALL_CHARS_3 = '0123456789';
+  const CALL_CHARS_4 = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const FREE_TEXT_CHARS = ' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-./?';
+  const UNKNOWN_CALL = '<...>';
+  const PLACEHOLDER_CALL = 'QU1RK';
+
+  // ==== 5  message fields ======================================================
+
+  // message types: i3, and n3 when i3 is 0
+  const N3_BIT = 71;                  // their place in the message
+  const I3_BIT = 74;
+  const TYPE_BITS = 3;
+  const I3_N3 = 0;
+  const I3_STANDARD = 1;              // with /R
+  const I3_STANDARD_P = 2;            // with /P
+  const I3_RTTY = 3;
+  const I3_NONSTANDARD = 4;
+  const I3_EU_VHF = 5;
+  const N3_FREE_TEXT = 0;
+  const N3_DXPEDITION = 1;
+  const N3_FIELD_DAY = 3;             // up to 16 transmitters
+  const N3_FIELD_DAY_2 = 4;           // 17 to 32
+  const N3_TELEMETRY = 5;
+  const N3_WSPR = 6;
+
+  // callsigns
+  const CALL_BITS = 28;
+  const TOKENS = 2063592;             // CQ, DE, QRZ and CQ with a modifier
+  const HASHES = 4194304;             // 2^HASH22
+  const TOKEN_DE = 0;
+  const TOKEN_QRZ = 1;
+  const TOKEN_CQ = 2;
+  const TOKEN_CQ_NUM = 3;             // CQ 000 ...
+  const TOKEN_CQ_NUM_LAST = 1002;
+  const TOKEN_CQ_ABC = 1003;          // CQ with 1 to 4 letters ...
+  const TOKEN_CQ_ABC_LAST = 532443;
+  const CALL58_BITS = 58;             // a whole callsign
+
+  // grid locators
+  const GRID4_BITS = 15;
+  const GRID6_BITS = 25;
+  const MAX_GRID4 = 32400;            // 18*18*10*10; larger values are reports
+  const MAX_GRID6 = 18662400;         // 18*18*10*10*24*24
+  const SUBSQUARES = 24;              // A to X
+  const SUBSQUARES_OPT = 25;          //   ... or none
+
+  // reports, after MAX_GRID4
+  const REPORT_BLANK = 1;
+  const REPORT_RRR = 2;
+  const REPORT_RR73 = 3;
+  const REPORT_73 = 4;
+  const REPORT_FIRST = 5;             // a number from here on: dB + REPORT_OFFSET
+  const REPORT_OFFSET = 35;
+  const REPORT_MAX = 50;              // -50 to -31 dB are sent as 51 to 70
+  const REPORT_WRAP = 101;
+  const REPORT_WRAP_MIN = -50;
+  const REPORT_WRAP_MAX = -31;
+
+  const DXP_REPORT_BITS = 5;          // DXpedition: (dB + 30)/2
+  const DXP_REPORT_OFFSET = 30;
+  const DXP_REPORT_MAX = 31;
+  const FD_TX_BITS = 4;               // ARRL Field Day
+  const FD_TX_PER_TYPE = 16;
+  const FD_TX_MAX = 32;
+  const FD_CLASS_BITS = 3;
+  const FD_SECTION_BITS = 7;
+  const TELEMETRY_DIGITS = 18;        // hexadecimal
+  const TELEMETRY_GROUP = 6;
+  const TELEMETRY_BITS = [23, 24, 24];
+  const WSPR_DBM_BITS = 5;            // WSPR-type messages
+  const WSPR_DBM_MAX = 60;
+  const WSPR_DBM_SCALE = 0.3;
+  const WSPR_PREFIX_BITS = 16;
+  const WSPR_PREFIXES = 46656;        // 36^3; larger values are suffixes
+  const WSPR_KIND_BIT = 48;           // two bits that tell the kinds apart
+  const RTTY_STATE_BASE = 8000;       // RTTY Roundup; smaller values are serial numbers
+  const RTTY_REPORT_BITS = 3;
+  const RTTY_REPORT_MAX = 7;
+  const RTTY_REPORT_BASE = 529;       // 529 to 599 are sent as 0 to 7
+  const RTTY_EXCH_BITS = 13;
+  const NONSTD_ENDS = ['', ' RRR', ' RR73', ' 73'];      // nonstandard callsigns
+  const NONSTD_REPORT_BITS = 2;
+  const VHF_EXCH_MIN = 520001;        // EU VHF contest: a report of 52 to 59 and a serial number
+  const VHF_EXCH_MAX = 594095;
+  const VHF_EXCH_DIV = 10000;
+  const VHF_REPORT_BASE = 52;
+  const VHF_REPORT_BITS = 3;
+  const VHF_SERIAL_BITS = 11;
+  const VHF_SERIAL_MAX = 2047;
+
+  // ==== 6  encoder =============================================================
+
+  const RATE_LOW = SAMPLE_RATE;
+  const BASEBAND_FT8 = 1500;
+  const SAMPLE_MAX = 32767;
+
+  // ==== 8  spectrogram =========================================================
+
+  // noise reference
+  const P10_TO_MEAN = 1/0.105361;     // 10th percentile of noise power to its mean
+  const MEDIAN_DB = 1.6;              // median of noise, dB below the mean
+  const SILENT_ROW = 1e-6;            // a row is silent below this share of the median
+  const MIN_ROWS = 8;
+  const NOISE_QUANTILE = 10;          // 1/10
+  const TINY_POWER = 1e-20;
+
+  // picture
+  const RULER_HEIGHT = 20;            // pixels
+  const RULER_END = 6000;             // Hz
+  const TICK = 100;
+  const TICK_LABEL = 500;
+  const TICK_LEN = 2;
+  const TICK_LEN_LABEL = 5;
+  const RULER_TEXT_Y = 8;
+  const LABEL_STEP = 20;
+  const LABEL_GAP = 4;
+  const LABEL_CHARS = 39;
+  const SYNC_DIM = 3;                 // the background of the sync curve is 1/3 as bright
+  const SYNC_DASH = 3;
+  const SYNC_MIN_HEIGHT = 8;
+  const SYNC_MIN_SCALE = 0.1;
+  const ROW_PIXELS_MAX = 8;
+  const GLYPH_HEIGHT = 9;
+  const GLYPH_ADVANCE = 7;            // from one character to the next
+
+  // palette: a gradient, then fixed colours
+  const PALETTE_SIZE = 256;
+  const GRADIENT_SIZE = 248;
+  const COL_RULER = 248;              // background of the frequency scale
+  const COL_TICK = 249;
+  const COL_TEXT = 250;
+  const COL_TEXT_BACK = 252;
+  const COL_BOX = 253;
+  const COL_SYNC = 254;
+  const COL_THRESHOLD = 255;
+
+  var C = /*#__PURE__*/Object.freeze({
+    __proto__: null,
+    AP_73: AP_73,
+    AP_BOTH_CALLS: AP_BOTH_CALLS,
+    AP_CALL_BITS: AP_CALL_BITS,
+    AP_CQ: AP_CQ,
+    AP_DUMMY_CALL: AP_DUMMY_CALL,
+    AP_LLR_GAIN: AP_LLR_GAIN,
+    AP_MYCALL: AP_MYCALL,
+    AP_RR73: AP_RR73,
+    AP_RRR: AP_RRR,
+    AP_TYPES: AP_TYPES,
+    AP_WIDTH: AP_WIDTH,
+    BAND_ABOVE: BAND_ABOVE,
+    BAND_ALIGN: BAND_ALIGN,
+    BAND_BELOW: BAND_BELOW,
+    BAND_BLOCK: BAND_BLOCK,
+    BAND_BLOCKS: BAND_BLOCKS,
+    BAND_FFT: BAND_FFT,
+    BAND_HIGH: BAND_HIGH,
+    BAND_HIGH_LIMIT: BAND_HIGH_LIMIT,
+    BAND_LOW: BAND_LOW,
+    BAND_LOW_LIMIT: BAND_LOW_LIMIT,
+    BAND_MARGIN_HIGH: BAND_MARGIN_HIGH,
+    BAND_MARGIN_LOW: BAND_MARGIN_LOW,
+    BAND_MAX_BIN: BAND_MAX_BIN,
+    BAND_MIN_WIDTH: BAND_MIN_WIDTH,
+    BASEBAND_FT8: BASEBAND_FT8,
+    BASE_CALL_LEN: BASE_CALL_LEN,
+    BASE_PERCENTILE: BASE_PERCENTILE,
+    BASE_POINTS: BASE_POINTS,
+    BASE_RAISE_DB: BASE_RAISE_DB,
+    BASE_REF_DB: BASE_REF_DB,
+    BASE_SEGMENTS: BASE_SEGMENTS,
+    BASE_SPECTRA: BASE_SPECTRA,
+    BASE_TERMS: BASE_TERMS,
+    BAUD: BAUD,
+    BIT_CHECKS: BIT_CHECKS,
+    BP_MAX_ITER: BP_MAX_ITER,
+    BP_MIN_CHECKS: BP_MIN_CHECKS,
+    BP_MIN_ITER: BP_MIN_ITER,
+    BP_STALL: BP_STALL,
+    CALL58_BITS: CALL58_BITS,
+    CALL_BITS: CALL_BITS,
+    CALL_CHARS_1: CALL_CHARS_1,
+    CALL_CHARS_2: CALL_CHARS_2,
+    CALL_CHARS_3: CALL_CHARS_3,
+    CALL_CHARS_4: CALL_CHARS_4,
+    CALL_LEN: CALL_LEN,
+    CHECK_BITS: CHECK_BITS,
+    COL_BOX: COL_BOX,
+    COL_RULER: COL_RULER,
+    COL_SYNC: COL_SYNC,
+    COL_TEXT: COL_TEXT,
+    COL_TEXT_BACK: COL_TEXT_BACK,
+    COL_THRESHOLD: COL_THRESHOLD,
+    COL_TICK: COL_TICK,
+    COSTAS: COSTAS$1,
+    COSTAS_ARRAYS: COSTAS_ARRAYS$1,
+    COSTAS_LEN: COSTAS_LEN$1,
+    COSTAS_STEP: COSTAS_STEP$1,
+    CRC_BITS: CRC_BITS,
+    CRC_INPUT_BITS: CRC_INPUT_BITS,
+    CRC_POLYNOMIAL: CRC_POLYNOMIAL,
+    DATA_SYMBOLS: DATA_SYMBOLS$1,
+    DEPTH_DEEP: DEPTH_DEEP,
+    DEPTH_FAST: DEPTH_FAST,
+    DEPTH_NORMAL: DEPTH_NORMAL,
+    DOWN: DOWN,
+    DOWN_FFT: DOWN_FFT$1,
+    DOWN_RATE: DOWN_RATE,
+    DOWN_SAMPLES: DOWN_SAMPLES$1,
+    DOWN_SYMBOL: DOWN_SYMBOL$1,
+    DUP_FREQ: DUP_FREQ,
+    DUP_TIME: DUP_TIME,
+    DXP_REPORT_BITS: DXP_REPORT_BITS,
+    DXP_REPORT_MAX: DXP_REPORT_MAX,
+    DXP_REPORT_OFFSET: DXP_REPORT_OFFSET,
+    EARLY_MAX_DT: EARLY_MAX_DT,
+    FD_CLASS_BITS: FD_CLASS_BITS,
+    FD_SECTION_BITS: FD_SECTION_BITS,
+    FD_TX_BITS: FD_TX_BITS,
+    FD_TX_MAX: FD_TX_MAX,
+    FD_TX_PER_TYPE: FD_TX_PER_TYPE,
+    FILTER_BLOCKS: FILTER_BLOCKS,
+    FILTER_LEN: FILTER_LEN,
+    FIT_MIN_POWER: FIT_MIN_POWER,
+    FREE_TEXT_CHARS: FREE_TEXT_CHARS,
+    FREE_TEXT_LEN: FREE_TEXT_LEN,
+    FREQ_OFFSETS: FREQ_OFFSETS,
+    FREQ_SEARCH: FREQ_SEARCH,
+    FREQ_STEP: FREQ_STEP,
+    GFSK_BT: GFSK_BT,
+    GLYPH_ADVANCE: GLYPH_ADVANCE,
+    GLYPH_HEIGHT: GLYPH_HEIGHT,
+    GRADIENT_SIZE: GRADIENT_SIZE,
+    GRAY_MAP: GRAY_MAP,
+    GRID4_BITS: GRID4_BITS,
+    GRID6_BITS: GRID6_BITS,
+    HASH10: HASH10,
+    HASH12: HASH12,
+    HASH22: HASH22,
+    HASHES: HASHES,
+    HASH_CHARS: HASH_CHARS,
+    HASH_FILE_HEADER: HASH_FILE_HEADER,
+    HASH_MULTIPLIER: HASH_MULTIPLIER,
+    I3_BIT: I3_BIT,
+    I3_EU_VHF: I3_EU_VHF,
+    I3_N3: I3_N3,
+    I3_NONSTANDARD: I3_NONSTANDARD,
+    I3_RTTY: I3_RTTY,
+    I3_STANDARD: I3_STANDARD,
+    I3_STANDARD_P: I3_STANDARD_P,
+    LABEL_CHARS: LABEL_CHARS,
+    LABEL_GAP: LABEL_GAP,
+    LABEL_STEP: LABEL_STEP,
+    LDPC_K: LDPC_K,
+    LDPC_M: LDPC_M,
+    LDPC_N: LDPC_N$1,
+    LLR_LIMIT: LLR_LIMIT,
+    LLR_SCALE: LLR_SCALE,
+    LLR_SETS: LLR_SETS,
+    MAX_CALLS: MAX_CALLS,
+    MAX_CANDIDATES: MAX_CANDIDATES,
+    MAX_DECODES: MAX_DECODES,
+    MAX_GRID4: MAX_GRID4,
+    MAX_GRID6: MAX_GRID6,
+    MAX_HARD_ERRORS: MAX_HARD_ERRORS,
+    MAX_PASSES: MAX_PASSES,
+    MAX_PRE_CANDIDATES: MAX_PRE_CANDIDATES,
+    MEDIAN_DB: MEDIAN_DB,
+    MIDDLE_SAMPLES: MIDDLE_SAMPLES,
+    MIN_CALL_LEN: MIN_CALL_LEN,
+    MIN_ROWS: MIN_ROWS,
+    MSG_BITS: MSG_BITS,
+    MSG_LEN: MSG_LEN,
+    N3_BIT: N3_BIT,
+    N3_DXPEDITION: N3_DXPEDITION,
+    N3_FIELD_DAY: N3_FIELD_DAY,
+    N3_FIELD_DAY_2: N3_FIELD_DAY_2,
+    N3_FREE_TEXT: N3_FREE_TEXT,
+    N3_TELEMETRY: N3_TELEMETRY,
+    N3_WSPR: N3_WSPR,
+    NOISE_QUANTILE: NOISE_QUANTILE,
+    NOMINAL_START: NOMINAL_START,
+    NONSTD_ENDS: NONSTD_ENDS,
+    NONSTD_REPORT_BITS: NONSTD_REPORT_BITS,
+    NUTTALL: NUTTALL,
+    OSD_HASH_BITS: OSD_HASH_BITS,
+    OSD_MAX_ERRORS: OSD_MAX_ERRORS,
+    OSD_PIVOT_EXTRA: OSD_PIVOT_EXTRA,
+    OSD_TEST_BITS: OSD_TEST_BITS,
+    OSD_TRIES_DEEP: OSD_TRIES_DEEP,
+    P10_TO_MEAN: P10_TO_MEAN,
+    PALETTE_SIZE: PALETTE_SIZE,
+    PASSES_FAST: PASSES_FAST,
+    PASSES_FULL: PASSES_FULL,
+    PHASE_BLOCK: PHASE_BLOCK,
+    PLACEHOLDER_CALL: PLACEHOLDER_CALL,
+    PULSE_FLAT: PULSE_FLAT,
+    PULSE_SYMBOLS: PULSE_SYMBOLS,
+    QSO_FREQ: QSO_FREQ,
+    QSO_NEAR: QSO_NEAR,
+    QUAL_SCALE: QUAL_SCALE,
+    RAMP_FRACTION: RAMP_FRACTION,
+    RATE_LOW: RATE_LOW,
+    REPORT_73: REPORT_73,
+    REPORT_BLANK: REPORT_BLANK,
+    REPORT_FIRST: REPORT_FIRST,
+    REPORT_MAX: REPORT_MAX,
+    REPORT_OFFSET: REPORT_OFFSET,
+    REPORT_RR73: REPORT_RR73,
+    REPORT_RRR: REPORT_RRR,
+    REPORT_WRAP: REPORT_WRAP,
+    REPORT_WRAP_MAX: REPORT_WRAP_MAX,
+    REPORT_WRAP_MIN: REPORT_WRAP_MIN,
+    RESAMPLE_BETA: RESAMPLE_BETA,
+    RESAMPLE_CROSSINGS: RESAMPLE_CROSSINGS,
+    REUSE_CHANGE: REUSE_CHANGE,
+    ROW_PIXELS_MAX: ROW_PIXELS_MAX,
+    RTTY_EXCH_BITS: RTTY_EXCH_BITS,
+    RTTY_REPORT_BASE: RTTY_REPORT_BASE,
+    RTTY_REPORT_BITS: RTTY_REPORT_BITS,
+    RTTY_REPORT_MAX: RTTY_REPORT_MAX,
+    RTTY_STATE_BASE: RTTY_STATE_BASE,
+    RULER_END: RULER_END,
+    RULER_HEIGHT: RULER_HEIGHT,
+    RULER_TEXT_Y: RULER_TEXT_Y,
+    SAMPLE_MAX: SAMPLE_MAX,
+    SAMPLE_RATE: SAMPLE_RATE,
+    SIGNAL_SAMPLES: SIGNAL_SAMPLES,
+    SILENT_ROW: SILENT_ROW,
+    SLOT_SAMPLES: SLOT_SAMPLES,
+    SNR_BANDWIDTH_DB: SNR_BANDWIDTH_DB,
+    SNR_MIN: SNR_MIN,
+    SNR_NOISE_SCALE: SNR_NOISE_SCALE,
+    SNR_RATIO_FLOOR: SNR_RATIO_FLOOR,
+    SNR_RATIO_MIN: SNR_RATIO_MIN,
+    SPEC_BINS: SPEC_BINS$1,
+    SPEC_DF: SPEC_DF$1,
+    SPEC_FFT: SPEC_FFT$1,
+    SPEC_SCALE: SPEC_SCALE,
+    SPEC_STEP: SPEC_STEP$1,
+    SUBSQUARES: SUBSQUARES,
+    SUBSQUARES_OPT: SUBSQUARES_OPT,
+    SUB_BLOCK: SUB_BLOCK,
+    SUB_BLOCKS: SUB_BLOCKS,
+    SYMBOLS: SYMBOLS$1,
+    SYMBOL_BITS: SYMBOL_BITS$1,
+    SYMBOL_SAMPLES: SYMBOL_SAMPLES,
+    SYMBOL_STEPS: SYMBOL_STEPS,
+    SYNCMIN_DEEP: SYNCMIN_DEEP,
+    SYNCMIN_EARLY: SYNCMIN_EARLY,
+    SYNCMIN_NORMAL: SYNCMIN_NORMAL,
+    SYNC_DASH: SYNC_DASH,
+    SYNC_DIM: SYNC_DIM,
+    SYNC_LAG_MAX: SYNC_LAG_MAX,
+    SYNC_LAG_NEAR: SYNC_LAG_NEAR,
+    SYNC_LAG_START: SYNC_LAG_START,
+    SYNC_MIN_HEIGHT: SYNC_MIN_HEIGHT,
+    SYNC_MIN_SCALE: SYNC_MIN_SCALE,
+    SYNC_PERCENTILE: SYNC_PERCENTILE,
+    SYNC_REJECT: SYNC_REJECT,
+    SYNC_SPECTRA: SYNC_SPECTRA,
+    SYNC_WEAK: SYNC_WEAK,
+    TAPER_BINS: TAPER_BINS$1,
+    TELEMETRY_BITS: TELEMETRY_BITS,
+    TELEMETRY_DIGITS: TELEMETRY_DIGITS,
+    TELEMETRY_GROUP: TELEMETRY_GROUP,
+    TICK: TICK,
+    TICK_LABEL: TICK_LABEL,
+    TICK_LEN: TICK_LEN,
+    TICK_LEN_LABEL: TICK_LEN_LABEL,
+    TIME_REFINE: TIME_REFINE,
+    TIME_SEARCH: TIME_SEARCH,
+    TINY_POWER: TINY_POWER,
+    TOKENS: TOKENS,
+    TOKEN_CQ: TOKEN_CQ,
+    TOKEN_CQ_ABC: TOKEN_CQ_ABC,
+    TOKEN_CQ_ABC_LAST: TOKEN_CQ_ABC_LAST,
+    TOKEN_CQ_NUM: TOKEN_CQ_NUM,
+    TOKEN_CQ_NUM_LAST: TOKEN_CQ_NUM_LAST,
+    TOKEN_DE: TOKEN_DE,
+    TOKEN_QRZ: TOKEN_QRZ,
+    TONES: TONES$1,
+    TRIALS: TRIALS,
+    TRIAL_FFT: TRIAL_FFT,
+    TRIAL_FFT_FIX: TRIAL_FFT_FIX,
+    TRIAL_STEP: TRIAL_STEP,
+    TWO_PI: TWO_PI$1,
+    TYPE_BITS: TYPE_BITS,
+    UNKNOWN_CALL: UNKNOWN_CALL,
+    VHF_EXCH_DIV: VHF_EXCH_DIV,
+    VHF_EXCH_MAX: VHF_EXCH_MAX,
+    VHF_EXCH_MIN: VHF_EXCH_MIN,
+    VHF_REPORT_BASE: VHF_REPORT_BASE,
+    VHF_REPORT_BITS: VHF_REPORT_BITS,
+    VHF_SERIAL_BITS: VHF_SERIAL_BITS,
+    VHF_SERIAL_MAX: VHF_SERIAL_MAX,
+    WINDOW_SCALE: WINDOW_SCALE,
+    WORD_LEN: WORD_LEN,
+    WSPR_DBM_BITS: WSPR_DBM_BITS,
+    WSPR_DBM_MAX: WSPR_DBM_MAX,
+    WSPR_DBM_SCALE: WSPR_DBM_SCALE,
+    WSPR_KIND_BIT: WSPR_KIND_BIT,
+    WSPR_PREFIXES: WSPR_PREFIXES,
+    WSPR_PREFIX_BITS: WSPR_PREFIX_BITS
+  });
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // fft.js -- complex FFTs of any length that has no prime factors but 2, 3 and 5.
+  //
+  // Stockham's method: each pass combines groups of 4, 2, 3 or 5 values and writes them in
+  // their final order to another buffer, so there is no reordering step. For a pass over
+  // blocks of length n with radix p, m = n/p and stride s:
+  //
+  //     y[k + s(p q + j)] = w^(q j) * sum over i of x[k + s(q + m i)] e^(-2 pi i j/p)
+  //     w = e^(-2 pi i/n),  q = 0..m-1,  k = 0..s-1
+
+  const SQRT3_2 = Math.sqrt(3)/2;
+  const C1 = Math.cos(TWO_PI$1/5), C2 = Math.cos(2*TWO_PI$1/5), S1 = Math.sin(TWO_PI$1/5), S2 = Math.sin(2*TWO_PI$1/5);
+
+  function pass2(m, s, xr, xi, yr, yi, wr, wi) {
+    for (let q = 0; q < m; q++) {
+      const cr = wr[q], ci = wi[q];
+      for (let a = s*q, b = a + s*m, o = 2*s*q, end = a + s; a < end; a++, b++, o++) {
+        const ar = xr[a], ai = xi[a], br = xr[b], bi = xi[b], dr = ar - br, di = ai - bi;
+        yr[o] = ar + br; yi[o] = ai + bi;
+        yr[o + s] = dr*cr - di*ci; yi[o + s] = dr*ci + di*cr;
+      }
+    }
+  }
+
+  function pass3(m, s, xr, xi, yr, yi, wr, wi) {
+    for (let q = 0; q < m; q++) {
+      const c1 = wr[2*q], d1 = wi[2*q], c2 = wr[2*q + 1], d2 = wi[2*q + 1];
+      for (let a = s*q, o = 3*s*q, end = a + s; a < end; a++, o++) {
+        const b = a + s*m, c = b + s*m, ar = xr[a], ai = xi[a];
+        const tr = xr[b] + xr[c], ti = xi[b] + xi[c], ur = SQRT3_2*(xr[b] - xr[c]), ui = SQRT3_2*(xi[b] - xi[c]);
+        const mr = ar - 0.5*tr, mi = ai - 0.5*ti;
+        const pr = mr + ui, pi = mi - ur, qr = mr - ui, qi = mi + ur;
+        yr[o] = ar + tr; yi[o] = ai + ti;
+        yr[o + s] = pr*c1 - pi*d1; yi[o + s] = pr*d1 + pi*c1;
+        yr[o + 2*s] = qr*c2 - qi*d2; yi[o + 2*s] = qr*d2 + qi*c2;
+      }
+    }
+  }
+
+  function pass4(m, s, xr, xi, yr, yi, wr, wi) {
+    const sm = s*m, s2 = 2*s, s3 = 3*s;
+    for (let q = 0, t = 0; q < m; q++, t += 3) {
+      const c1 = wr[t], d1 = wi[t], c2 = wr[t + 1], d2 = wi[t + 1], c3 = wr[t + 2], d3 = wi[t + 2];
+      for (let a = s*q, o = 4*s*q, end = a + s; a < end; a++, o++) {
+        const b = a + sm, c = b + sm, d = c + sm;
+        const ar = xr[a], ai = xi[a], br = xr[b], bi = xi[b], cr = xr[c], ci = xi[c], dr = xr[d], di = xi[d];
+        const er = ar + cr, ei = ai + ci, fr = ar - cr, fi = ai - ci, gr = br + dr, gi = bi + di, hr = bi - di, hi = dr - br;
+        const pr = fr + hr, pi = fi + hi, qr = er - gr, qi = ei - gi, rr = fr - hr, ri = fi - hi;
+        yr[o] = er + gr; yi[o] = ei + gi;
+        yr[o + s] = pr*c1 - pi*d1; yi[o + s] = pr*d1 + pi*c1;
+        yr[o + s2] = qr*c2 - qi*d2; yi[o + s2] = qr*d2 + qi*c2;
+        yr[o + s3] = rr*c3 - ri*d3; yi[o + s3] = rr*d3 + ri*c3;
+      }
+    }
+  }
+
+  /** The first pass (s = 1), for an input that is 0 except for its first head and its last
+   * tail values. Most groups of 4 then have only one or two values. */
+  function firstPass4(m, xr, xi, yr, yi, wr, wi, head, tail) {
+    const m2 = 2*m, m3 = 3*m, size = 4*m;
+    for (let q = 0, t = 0, o = 0; q < m; q++, t += 3, o += 4) {
+      const c1 = wr[t], d1 = wi[t], c2 = wr[t + 1], d2 = wi[t + 1], c3 = wr[t + 2], d3 = wi[t + 2];
+      const ar = xr[q], ai = xi[q];
+      let pr = ar, pi = ai, qr = ar, qi = ai, rr = ar, ri = ai, sr = ar, si = ai;
+      if (q + m < head) {
+        const br = xr[q + m], bi = xi[q + m];
+        sr += br; si += bi; pr += bi; pi -= br; qr -= br; qi -= bi; rr -= bi; ri += br;
+      }
+      if (q + m2 < head || q + m2 >= size - tail) {
+        const cr = xr[q + m2], ci = xi[q + m2];
+        sr += cr; si += ci; pr -= cr; pi -= ci; qr += cr; qi += ci; rr -= cr; ri -= ci;
+      }
+      if (q + m3 < head || q + m3 >= size - tail) {
+        const dr = xr[q + m3], di = xi[q + m3];
+        sr += dr; si += di; pr -= di; pi += dr; qr -= dr; qi -= di; rr += di; ri -= dr;
+      }
+      yr[o] = sr; yi[o] = si;
+      yr[o + 1] = pr*c1 - pi*d1; yi[o + 1] = pr*d1 + pi*c1;
+      yr[o + 2] = qr*c2 - qi*d2; yi[o + 2] = qr*d2 + qi*c2;
+      yr[o + 3] = rr*c3 - ri*d3; yi[o + 3] = rr*d3 + ri*c3;
+    }
+  }
+
+  function pass5(m, s, xr, xi, yr, yi, wr, wi) {
+    for (let q = 0, t = 0; q < m; q++, t += 4) {
+      const w1 = wr[t], v1 = wi[t], w2 = wr[t + 1], v2 = wi[t + 1], w3 = wr[t + 2], v3 = wi[t + 2], w4 = wr[t + 3], v4 = wi[t + 3];
+      for (let a = s*q, o = 5*s*q, end = a + s; a < end; a++, o++) {
+        const b = a + s*m, c = b + s*m, d = c + s*m, e = d + s*m, ar = xr[a], ai = xi[a];
+        const pr = xr[b] + xr[e], pi = xi[b] + xi[e], qr = xr[c] + xr[d], qi = xi[c] + xi[d];
+        const rr = xr[b] - xr[e], ri = xi[b] - xi[e], sr = xr[c] - xr[d], si = xi[c] - xi[d];
+        const fr = ar + C1*pr + C2*qr, fi = ai + C1*pi + C2*qi, gr = ar + C2*pr + C1*qr, gi = ai + C2*pi + C1*qi;
+        const hr = S1*ri + S2*si, hi = -(S1*rr + S2*sr), kr = S2*ri - S1*si, ki = -(S2*rr - S1*sr);
+        const r1 = fr + hr, i1 = fi + hi, r4 = fr - hr, i4 = fi - hi, r2 = gr + kr, i2 = gi + ki, r3 = gr - kr, i3 = gi - ki;
+        yr[o] = ar + pr + qr; yi[o] = ai + pi + qi;
+        yr[o + s] = r1*w1 - i1*v1; yi[o + s] = r1*v1 + i1*w1;
+        yr[o + 2*s] = r2*w2 - i2*v2; yi[o + 2*s] = r2*v2 + i2*w2;
+        yr[o + 3*s] = r3*w3 - i3*v3; yi[o + 3*s] = r3*v3 + i3*w3;
+        yr[o + 4*s] = r4*w4 - i4*v4; yi[o + 4*s] = r4*v4 + i4*w4;
+      }
+    }
+  }
+
+  const PASSES = {2: pass2, 3: pass3, 4: pass4, 5: pass5};
+
+  class FFT {
+    #passes = []; #scratchR; #scratchI;
+
+    constructor(size) {
+      this.size = size;
+      /** the input goes here, and it is overwritten */
+      this.inR = new Float64Array(size);
+      this.inI = new Float64Array(size);
+      this.#scratchR = new Float64Array(size);
+      this.#scratchI = new Float64Array(size);
+      /** where the result of the last run is: the input buffers or two others */
+      this.outR = this.inR;
+      this.outI = this.inI;
+      if (size % 4) throw new RangeError(`no FFT of length ${size}`);
+      for (let n = size, s = 1; n > 1;) {
+        const p = [4, 5, 3, 2].find(radix => n % radix === 0);
+        if (!p) throw new RangeError(`no FFT of length ${size}`);
+        const m = n/p, wr = new Float64Array(m*(p - 1)), wi = new Float64Array(m*(p - 1));
+        for (let q = 0; q < m; q++) {
+          for (let j = 1; j < p; j++) {
+            wr[q*(p - 1) + j - 1] = Math.cos(TWO_PI$1*q*j/n);
+            wi[q*(p - 1) + j - 1] = -Math.sin(TWO_PI$1*q*j/n);
+          }
+        }
+        this.#passes.push({run: PASSES[p], m, s, wr, wi});
+        n = m;
+        s *= p;
+      }
+    }
+
+    /** Transforms inR, inI into outR, outI. Only the first head and the last tail (at most
+     * a half) of the values are used; the others count as 0. */
+    run(head = this.size, tail = 0) {
+      let xr = this.inR, xi = this.inI, yr = this.#scratchR, yi = this.#scratchI;
+      for (const pass of this.#passes) {
+        if (pass.s === 1) firstPass4(pass.m, xr, xi, yr, yi, pass.wr, pass.wi, head, tail);
+        else pass.run(pass.m, pass.s, xr, xi, yr, yi, pass.wr, pass.wi);
+        let t = xr; xr = yr; yr = t;
+        t = xi; xi = yi; yi = t;
+      }
+      this.outR = xr;
+      this.outI = xi;
+    }
+  }
+
+  /** Power spectrum of real samples: |X(k)|^2, k = 1 ... n, of 2M samples, from one
+   * complex FFT of length M with the even samples as real and the odd ones as imaginary
+   * parts:
+   *     X(k) = 1/2 [Z(k) + Z*(M-k)] - i/2 e^(-2 pi i k/2M) [Z(k) - Z*(M-k)] */
+  class PowerSpectrum {
+    #fft; #wr; #wi; #half;
+
+    constructor(samples) {
+      const half = samples/2;
+      this.#half = half;
+      this.#fft = new FFT(half);
+      this.#wr = Float64Array.from({length: half + 1}, (_, k) => Math.cos(TWO_PI$1*k/samples));
+      this.#wi = Float64Array.from({length: half + 1}, (_, k) => -Math.sin(TWO_PI$1*k/samples));
+    }
+
+    /** input: samples from x[at], times window (or 1 if null); only the first count are used */
+    run(x, at, count, window, out, outAt, n, scale) {
+      const fft = this.#fft, half = this.#half, re = fft.inR, im = fft.inI, wr = this.#wr, wi = this.#wi;
+      if (window) for (let i = 0, j = 0; j < count; i++, j += 2) { re[i] = x[at + j]*window[j]; im[i] = x[at + j + 1]*window[j + 1]; }
+      else for (let i = 0, j = at; j < at + count; i++, j += 2) { re[i] = x[j]; im[i] = x[j + 1]; }
+      fft.run(count/2);
+      const zr = fft.outR, zi = fft.outI, quarter = 0.25*scale;
+      for (let k = 1; k < half && k <= n; k++) {
+        const ar = zr[k], ai = zi[k], br = zr[half - k], bi = zi[half - k];
+        const er = ar + br, ei = ai - bi, dr = ai + bi, di = br - ar, c = wr[k], s = wi[k];
+        const xr = er + c*dr - s*di, xi = ei + c*di + s*dr;
+        out[outAt + k - 1] = (xr*xr + xi*xi)*quarter;
+      }
+      if (n >= half) out[outAt + half - 1] = (zr[0] - zi[0])**2*scale;
+    }
+
+    /** power of bin 0 of the last run, not scaled */
+    get zero() { return (this.#fft.outR[0] + this.#fft.outI[0])**2; }
+  }
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // The tables of the (174,91) code, from WSJT-X.
+
+  // the bits of each parity check, counted from 1
+  const CHECKS = [
+    [4, 31, 59, 91, 92, 96, 153], [5, 32, 60, 93, 115, 146], [6, 24, 61, 94, 122, 151],
+    [7, 33, 62, 95, 96, 143], [8, 25, 63, 83, 93, 96, 148], [6, 32, 64, 97, 126, 138],
+    [5, 34, 65, 78, 98, 107, 154], [9, 35, 66, 99, 139, 146], [10, 36, 67, 100, 107, 126],
+    [11, 37, 67, 87, 101, 139, 158], [12, 38, 68, 102, 105, 155], [13, 39, 69, 103, 149, 162],
+    [8, 40, 70, 82, 104, 114, 145], [14, 41, 71, 88, 102, 123, 156], [15, 42, 59, 106, 123, 159],
+    [1, 33, 72, 106, 107, 157], [16, 43, 73, 108, 141, 160], [17, 37, 74, 81, 109, 131, 154],
+    [11, 44, 75, 110, 121, 166], [45, 55, 64, 111, 130, 161, 173], [8, 46, 71, 112, 119, 166],
+    [18, 36, 76, 89, 113, 114, 143], [19, 38, 77, 104, 116, 163], [20, 47, 70, 92, 138, 165],
+    [2, 48, 74, 113, 128, 160], [21, 45, 78, 83, 117, 121, 151], [22, 47, 58, 118, 127, 164],
+    [16, 39, 62, 112, 134, 158], [23, 43, 79, 120, 131, 145], [19, 35, 59, 73, 110, 125, 161],
+    [20, 36, 63, 94, 136, 161], [14, 31, 79, 98, 132, 164], [3, 44, 80, 124, 127, 169],
+    [19, 46, 81, 117, 135, 167], [7, 49, 58, 90, 100, 105, 168], [12, 50, 61, 118, 119, 144],
+    [13, 51, 64, 114, 118, 157], [24, 52, 76, 129, 148, 149], [25, 53, 69, 90, 101, 130, 156],
+    [20, 46, 65, 80, 120, 140, 170], [21, 54, 77, 100, 140, 171], [35, 82, 133, 142, 171, 174],
+    [14, 30, 83, 113, 125, 170], [4, 29, 68, 120, 134, 173], [1, 4, 52, 57, 86, 136, 152],
+    [26, 51, 56, 91, 122, 137, 168], [52, 84, 110, 115, 145, 168], [7, 50, 81, 99, 132, 173],
+    [23, 55, 67, 95, 172, 174], [26, 41, 77, 109, 141, 148], [2, 27, 41, 61, 62, 115, 133],
+    [27, 40, 56, 124, 125, 126], [18, 49, 55, 124, 141, 167], [6, 33, 85, 108, 116, 156],
+    [28, 48, 70, 85, 105, 129, 158], [9, 54, 63, 131, 147, 155], [22, 53, 68, 109, 121, 174],
+    [3, 13, 48, 78, 95, 123], [31, 69, 133, 150, 155, 169], [12, 43, 66, 89, 97, 135, 159],
+    [5, 39, 75, 102, 136, 167], [2, 54, 86, 101, 135, 164], [15, 56, 87, 108, 119, 171],
+    [10, 44, 82, 91, 111, 144, 149], [23, 34, 71, 94, 127, 153], [11, 49, 88, 92, 142, 157],
+    [29, 34, 87, 97, 147, 162], [30, 50, 60, 86, 137, 142, 162], [10, 53, 66, 84, 112, 128, 165],
+    [22, 57, 85, 93, 140, 159], [28, 32, 72, 103, 132, 166], [28, 29, 84, 88, 117, 143, 150],
+    [1, 26, 45, 80, 128, 147], [17, 27, 89, 103, 116, 153], [51, 57, 98, 163, 165, 172],
+    [21, 37, 73, 138, 152, 169], [16, 47, 76, 130, 137, 154], [3, 24, 30, 72, 104, 139],
+    [9, 40, 90, 106, 134, 151], [15, 58, 60, 74, 111, 150, 163], [18, 42, 79, 144, 146, 152],
+    [25, 38, 65, 99, 122, 160], [17, 42, 75, 129, 170, 172]];
+
+  // the information bits that each parity bit adds up, 91 bits in hexadecimal
+  const GENERATOR = [
+    '8329ce11bf31eaf509f27fc', '761c264e25c259335493132', 'dc265902fb277c6410a1bdc',
+    '1b3f417858cd2dd33ec7f62', '09fda4fee04195fd034783a', '077cccc11b8873ed5c3d48a',
+    '29b62afe3ca036f4fe1a9da', '6054faf5f35d96d3b0c8c3e', 'e20798e4310eed27884ae90',
+    '775c9c08e80e26ddae56318', 'b0b811028c2bf997213487c', '18a0c9231fc60adf5c5ea32',
+    '76471e8302a0721e01b12b8', 'ffbccb80ca8341fafb47b2e', '66a72a158f9325a2bf67170',
+    'c4243689fe85b1c51363a18', '0dff739414d1a1b34b1c270', '15b48830636c8b99894972e',
+    '29a89c0d3de81d665489b0e', '4f126f37fa51cbe61bd6b94', '99c47239d0d97d3c84e0940',
+    '1919b75119765621bb4f1e8', '09db12d731faee0b86df6b8', '488fc33df43fbdeea4eafb4',
+    '827423ee40b675f756eb5fe', 'abe197c484cb74757144a9a', '2b500e4bc0ec5a6d2bdbdd0',
+    'c474aa53d70218761669360', '8eba1a13db3390bd6718cec', '753844673a27782cc42012e',
+    '06ff83a145c37035a5c1268', '3b37417858cc2dd33ec3f62', '9a4a5a28ee17ca9c324842c',
+    'bc29f465309c977e89610a4', '2663ae6ddf8b5ce2bb29488', '46f231efe457034c1814418',
+    '3fb2ce85abe9b0c72e06fbe', 'de87481f282c153971a0a2e', 'fcd7ccf23c69fa99bba1412',
+    'f0261447e9490ca8e474cec', '4410115818196f95cdd7012', '088fc31df4bfbde2a4eafb4',
+    'b8fef1b6307729fb0a078c0', '5afea7acccb77bbc9d99a90', '49a7016ac653f65ecdc9076',
+    '1944d085be4e7da8d6cc7d0', '251f62adc4032f0ee714002', '56471f8702a0721e00b12b8',
+    '2b8e4923f2dd51e2d537fa0', '6b550a40a66f4755de95c26', 'a18ad28d4e27fe92a4f6c84',
+    '10c2e586388cb82a3d80758', 'ef34a41817ee02133db2eb0', '7e9c0c54325a9c15836e000',
+    '3693e572d1fde4cdf079e86', 'bfb2cec5abe1b0c72e07fbe', '7ee18230c583cccc57d4b08',
+    'a066cb2fedafc9f52664126', 'bb23725abc47cc5f4cc4cd2', 'ded9dba3bee40c59b5609b4',
+    'd9a7016ac653e6decdc9036', '9ad46aed5f707f280ab5fc4', 'e5921c77822587316d7d3c2',
+    '4f14da8242a8b86dca73352', '8b8b507ad467d4441df770e', '22831c9cf1169467ad04b68',
+    '213b838fe2ae54c38ee7180', '5d926b6dd71f085181a4e12', '66ab79d4b29ee6e69509e56',
+    '958148682d748a38dd68baa', 'b8ce020cf069c32a723ab14', 'f4331d6d461607e95752746',
+    '6da23ba424b9596133cf9c8', 'a636bcbc7b30c5fbeae67fe', '5cb0d86a07df654a9089a20',
+    'f11f106848780fc9ecdd80a', '1fbb5364fb8d2c9d730d5ba', 'fcb86bc70a50c9d02a5d034',
+    'a534433029eac15f322e34c', 'c989d9c7c3d3b8c55d75130', '7bb38b2f0186d46643ae962',
+    '2644ebadeb44b9467d1f42c', '608cc857594bfbb55d69600'];
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // ldpc.js -- the error-correcting code: 77 message bits, a CRC of 14 bits and 83
+  // parity bits. A codeword is a Uint8Array of 174 bits.
+
+  const HEX_BITS = 4;
+
+  /** parity[m*LDPC_K + k] is 1 if parity bit m adds up information bit k */
+  const parityOf = new Uint8Array(LDPC_M*LDPC_K);
+  GENERATOR.forEach((row, m) => {
+    for (let k = 0; k < LDPC_K; k++) {
+      const digit = parseInt(row[k >> 2], 16);
+      parityOf[m*LDPC_K + k] = digit >> (HEX_BITS - 1 - k % HEX_BITS) & 1;
+    }
+  });
+
+  /** CRC-14 of the message followed by 5 zeros */
+  function crc14(message) {
+    let crc = 0;
+    for (let i = 0; i < CRC_INPUT_BITS; i++) {
+      const top = crc >> (CRC_BITS - 1) & 1;
+      crc = crc << 1 & (1 << CRC_BITS) - 1;
+      if (top ^ (i < MSG_BITS ? message[i] : 0)) crc ^= CRC_POLYNOMIAL;
+    }
+    return crc;
+  }
+
+  /** The CRC is linear: the check of a word is the XOR of these for its set bits. A
+   * valid word has the check 0. */
+  const crcOf = new Uint16Array(LDPC_K);
+  for (let k = 0; k < LDPC_K; k++) {
+    if (k < MSG_BITS) {
+      const one = new Uint8Array(MSG_BITS);
+      one[k] = 1;
+      crcOf[k] = crc14(one);
+    } else crcOf[k] = 1 << (LDPC_K - 1 - k);
+  }
+
+  /** the codeword of 77 message bits */
+  function encode$1(message) {
+    const word = new Uint8Array(LDPC_N$1);
+    const crc = crc14(message);
+    for (let i = 0; i < MSG_BITS; i++) word[i] = message[i];
+    for (let i = 0; i < CRC_BITS; i++) word[MSG_BITS + i] = crc >> (CRC_BITS - 1 - i) & 1;
+    for (let m = 0; m < LDPC_M; m++) {
+      let sum = 0;
+      for (let k = 0; k < LDPC_K; k++) sum ^= word[k] & parityOf[m*LDPC_K + k];
+      word[LDPC_K + m] = sum;
+    }
+    return word;
+  }
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // bp.js -- belief propagation, the first and faster stage of the error correction.
+
+  // Edge e = CHECK_BITS*m + t joins check m and its bit number t.
+  const size = Uint8Array.from(CHECKS, bits => bits.length);
+  const bitOf = new Uint8Array(LDPC_M*CHECK_BITS);
+  const edgesOf = new Uint16Array(LDPC_N$1*BIT_CHECKS);
+  {
+    const count = new Uint8Array(LDPC_N$1);
+    CHECKS.forEach((bits, m) => bits.forEach((bit, t) => {
+      bitOf[CHECK_BITS*m + t] = bit - 1;
+      edgesOf[BIT_CHECKS*(bit - 1) + count[bit - 1]++] = CHECK_BITS*m + t;
+    }));
+  }
+
+  const TANH_LIMIT = 7.90531110763549805;
+  /** rational fit, error < 1e-6 */
+  function tanh(x) {
+    if (x > TANH_LIMIT) x = TANH_LIMIT;
+    else if (x < -TANH_LIMIT) x = -TANH_LIMIT;
+    const y = x*x;
+    const p = ((((((-276076847742355e-30*y + 2.00018790482477e-13)*y - 8.60467152213735e-11)*y + 5.12229709037114e-08)*y
+      + 1.48572235717979e-05)*y + 6.37261928875436e-04)*y + 4.89352455891786e-03)*x;
+    const q = ((1.19825839466702e-06*y + 1.18534705686654e-04)*y + 2.26843463243900e-03)*y + 4.89352518554385e-03;
+    return p/q;
+  }
+
+  /** 2 atanh(x), in straight pieces as in WSJT-X */
+  function twiceAtanh(x) {
+    const z = x < 0 ? -x : x;
+    let y;
+    if (z <= 0.664) y = z*(2/0.83);
+    else if (z <= 0.9217) y = (z - 0.4064)*(2/0.322);
+    else if (z <= 0.9951) y = (z - 0.8378)*(2/0.0524);
+    else if (z <= 0.9998) y = (z - 0.9914)*(2/0.0012);
+    else y = 14;
+    return x < 0 ? -y : y;
+  }
+
+  const toCheck = new Float64Array(LDPC_M*CHECK_BITS), toBit = new Float64Array(LDPC_M*CHECK_BITS);
+  const z = new Float64Array(LDPC_N$1), total = new Float64Array(LDPC_N$1), right = new Float64Array(CHECK_BITS + 1);
+
+  /** Returns true if it finds a valid codeword, which it writes to word. known[i] = 1: bit i
+   * is known. saved: gets the running sums after each of the first rounds. */
+  function beliefPropagation(llr, known, saved, word) {
+    let stalled = 0, before = 0;
+    toBit.fill(0);
+    total.fill(0);
+    for (let round = 0; ; round++) {
+      for (let i = 0, e = 0; i < LDPC_N$1; i++, e += BIT_CHECKS) {
+        z[i] = known && known[i] ? llr[i] : llr[i] + toBit[edgesOf[e]] + toBit[edgesOf[e + 1]] + toBit[edgesOf[e + 2]];
+        total[i] += z[i];
+      }
+      if (round > 0 && round <= saved.length) saved[round - 1].set(total);
+
+      let failed = 0;
+      for (let m = 0, e = 0; m < LDPC_M; m++, e += CHECK_BITS) {
+        let parity = 0;
+        for (let t = e, end = e + size[m]; t < end; t++) if (z[bitOf[t]] > 0) parity ^= 1;
+        failed += parity;
+      }
+      if (failed === 0) {
+        let crc = 0;
+        for (let i = 0; i < LDPC_N$1; i++) word[i] = z[i] > 0 ? 1 : 0;
+        for (let i = 0; i < LDPC_K; i++) if (word[i]) crc ^= crcOf[i];
+        if (crc === 0) return true;
+      }
+      if (round > 0) {
+        stalled = failed < before ? 0 : stalled + 1;
+        if (stalled >= BP_STALL && round >= BP_MIN_ITER && failed > BP_MIN_CHECKS) return false;
+      }
+      before = failed;
+      if (round === BP_MAX_ITER) return false;
+
+      // to each bit: the product over the other bits of the check
+      for (let m = 0, e = 0; m < LDPC_M; m++, e += CHECK_BITS) {
+        const n = size[m];
+        for (let t = 0; t < n; t++) toCheck[e + t] = tanh(-0.5*(z[bitOf[e + t]] - toBit[e + t]));
+        right[n - 1] = 1;
+        for (let t = n - 2; t >= 0; t--) right[t] = right[t + 1]*toCheck[e + t + 1];
+        for (let t = 0, left = 1; t < n; t++) {
+          toBit[e + t] = twiceAtanh(-left*right[t]);
+          left *= toCheck[e + t];
+        }
+      }
+    }
+  }
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // osd.js -- ordered-statistics decoding of order 3, the second stage of the error
+  // correction.
+  //
+  // The 91 most reliable independent bits determine a codeword. From them it tries every
+  // pattern of 1 or 2 flipped bits that leaves few errors in the next 40 bits, and every
+  // pattern of 3 whose first 14 parity errors number at most 1. Those triples are found by
+  // hashing the 14-bit parity patterns of all pairs. The pairs are added as the outer bit
+  // advances, so each triple turns up once. The result is the codeword with the smallest
+  // weighted distance.
+
+  const WORD = 32, WORDS = Math.ceil(LDPC_N$1/WORD);        // a codeword is a row of 6 words
+  const PARITY_WORD = LDPC_K >> 5, PARITY_SHIFT = LDPC_K & 31;           // where the parity bits start
+  const PARITY_MASK = -1 << PARITY_SHIFT;
+  const HIGH_MASK = 2**(OSD_TEST_BITS - WORD) - 1, HASH_SIZE = 1 << OSD_HASH_BITS, HASH_MASK = HASH_SIZE - 1;
+
+  const g = new Int32Array(LDPC_K*WORDS);    // the generator matrix, one row per information bit
+  const weight = new Float64Array(LDPC_N$1), column = new Uint8Array(LDPC_N$1);
+  const hard = new Int32Array(WORDS), start = new Int32Array(WORDS), best = new Int32Array(WORDS);
+  const one = new Int32Array(WORDS), two = new Int32Array(WORDS), three = new Int32Array(WORDS);
+  const low = new Int32Array(LDPC_K), high = new Int32Array(LDPC_K), free = new Uint8Array(LDPC_K);
+  const head = new Uint16Array(HASH_SIZE), next = new Uint16Array(LDPC_K*LDPC_K/2);
+  const pairA = new Uint8Array(next.length), pairB = new Uint8Array(next.length);
+
+  function ones(x) {
+    x -= x >>> 1 & 0x55555555;
+    x = (x & 0x33333333) + (x >>> 2 & 0x33333333);
+    return Math.imul(x + (x >>> 4) & 0x0f0f0f0f, 0x01010101) >>> 24;
+  }
+  /** parity bits 0-31 and 32-39 of a word */
+  const lowBits = w => w[PARITY_WORD] >>> PARITY_SHIFT | w[PARITY_WORD + 1] << WORD - PARITY_SHIFT;
+  const highBits = w => (w[PARITY_WORD + 1] >>> PARITY_SHIFT | w[PARITY_WORD + 2] << WORD - PARITY_SHIFT) & HIGH_MASK;
+  const bitAt = (w, i) => w[i >> 5] >>> (i & 31) & 1;
+
+  /** out = w with row r of the matrix added */
+  function addRow(out, w, r) {
+    for (let k = 0, a = r*WORDS; k < WORDS; k++) out[k] = w[k] ^ g[a + k];
+  }
+  /** sum + the weights of the bits set in w, from word first on; gives up at limit */
+  function distance(w, first, sum, limit) {
+    for (let k = first; k < WORDS; k++) {
+      let x = w[k];
+      if (first && k === PARITY_WORD) x &= PARITY_MASK;
+      while (x) {
+        const bit = x & -x;
+        sum += weight[k*WORD + 31 - Math.clz32(bit)];
+        if (sum >= limit) return limit;
+        x ^= bit;
+      }
+    }
+    return sum;
+  }
+
+  /** the generator matrix with its columns in decreasing reliability, reduced so that the
+   * first 91 of them are the unit matrix */
+  function reduce() {
+    g.fill(0);
+    for (let c = 0; c < LDPC_N$1; c++) {
+      const k = c >> 5, bit = 1 << (c & 31), from = column[c];
+      if (from < LDPC_K) g[from*WORDS + k] |= bit;
+      else for (let r = 0, p = (from - LDPC_K)*LDPC_K; r < LDPC_K; r++) if (parityOf[p + r]) g[r*WORDS + k] |= bit;
+    }
+    for (let i = 0; i < LDPC_K; i++) {
+      const pivot = i*WORDS, k = i >> 5, bit = 1 << (i & 31);
+      if (!(g[pivot + k] & bit)) {           // swap in the next column that has this row
+        let c = i + 1;
+        while (c < LDPC_K + OSD_PIVOT_EXTRA && !(g[pivot + (c >> 5)] >>> (c & 31) & 1)) c++;
+        if (c === LDPC_K + OSD_PIVOT_EXTRA) continue;
+        const kc = c >> 5, sc = c & 31;
+        for (let r = 0; r < LDPC_K*WORDS; r += WORDS) {
+          const differ = (g[r + k] >>> (i & 31) ^ g[r + kc] >>> sc) & 1;
+          g[r + k] ^= differ << (i & 31);
+          g[r + kc] ^= differ << sc;
+        }
+        const t = column[i]; column[i] = column[c]; column[c] = t;
+      }
+      const p0 = g[pivot], p1 = g[pivot + 1], p2 = g[pivot + 2], p3 = g[pivot + 3], p4 = g[pivot + 4], p5 = g[pivot + 5];
+      for (let r = 0; r < LDPC_K*WORDS; r += WORDS) {
+        if (!(g[r + k] & bit) || r === pivot) continue;
+        g[r] ^= p0; g[r + 1] ^= p1; g[r + 2] ^= p2; g[r + 3] ^= p3; g[r + 4] ^= p4; g[r + 5] ^= p5;
+      }
+    }
+  }
+
+  /** Writes the best codeword to word. Returns its number of hard errors, negative if its
+   * CRC is wrong, or 0 if there is nothing to decode. known[i] = 1: bit i is known and never
+   * flipped. */
+  function orderedStatistics(llr, known, word) {
+    const size = new Float64Array(LDPC_N$1);
+    for (let i = 0; i < LDPC_N$1; i++) {
+      size[i] = Math.abs(llr[i]);
+      if (!(size[i] <= LLR_LIMIT)) return 0;
+    }
+    column.set(Array.from(size.keys()).sort((a, b) => size[b] - size[a] || b - a));
+    reduce();
+    hard.fill(0);
+    let count = 0;                           // the bits that may be flipped
+    for (let i = 0; i < LDPC_N$1; i++) {
+      weight[i] = size[column[i]];
+      if (llr[column[i]] >= 0) hard[i >> 5] |= 1 << (i & 31);
+      if (i < LDPC_K && !(known && known[column[i]])) free[count++] = i;
+    }
+    // no flips: where the codeword of the reliable bits differs from the hard decisions
+    start.set(hard);
+    for (let r = 0; r < LDPC_K; r++) if (bitAt(hard, r)) addRow(start, start, r);
+    best.set(start);
+    let limit = distance(start, 0, 0, Infinity);
+
+    for (let i = 0; i < count; i++) {
+      const row = g.subarray(free[i]*WORDS, (free[i] + 1)*WORDS);
+      low[i] = lowBits(row);
+      high[i] = highBits(row);
+    }
+    for (let i = count - 1; i >= 0; i--) {   // one or two flips
+      const a = free[i];
+      addRow(one, start, a);
+      const x = lowBits(one), y = highBits(one);
+      if (ones(x) + ones(y) + 1 <= OSD_MAX_ERRORS) {
+        const d = distance(one, PARITY_WORD, weight[a], limit);
+        if (d < limit) { limit = d; best.set(one); }
+      }
+      for (let j = i - 1; j >= 0; j--) {
+        if (ones(x ^ low[j]) + ones(y ^ high[j]) + 2 > OSD_MAX_ERRORS) continue;
+        const b = free[j];
+        addRow(two, one, b);
+        const d = distance(two, PARITY_WORD, weight[a] + (bitAt(two, b) ? weight[b] : 0), limit);
+        if (d < limit) { limit = d; best.set(two); }
+      }
+    }
+    head.fill(0);
+    let pairs = 0;
+    for (let i = 2; i < count; i++) {        // three flips
+      const last = low[i - 1];
+      for (let j = i - 2; j >= 0; j--) {     // add the pairs whose larger bit is the previous one
+        const p = (last ^ low[j]) & HASH_MASK;
+        pairs++;
+        pairA[pairs] = free[i - 1]; pairB[pairs] = free[j]; next[pairs] = head[p]; head[p] = pairs;
+      }
+      addRow(one, start, free[i]);
+      const p = lowBits(one) & HASH_MASK;
+      for (let e = 0; e <= OSD_HASH_BITS; e++) {
+        for (let q = head[p ^ (1 << e >> 1)]; q; q = next[q]) {
+          addRow(two, one, pairA[q]);
+          addRow(three, two, pairB[q]);
+          const d = distance(three, 0, 0, limit);
+          if (d < limit) { limit = d; best.set(three); }
+        }
+      }
+    }
+    let errors = 0, crc = 0;
+    for (let k = 0; k < WORDS; k++) errors += ones(best[k]);
+    for (let i = 0; i < LDPC_N$1; i++) word[column[i]] = bitAt(best, i) ^ bitAt(hard, i);
+    for (let i = 0; i < LDPC_K; i++) if (word[i]) crc ^= crcOf[i];
+    return crc ? -errors : errors;
+  }
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // callsigns.js -- the callsigns heard so far. FT8 sends some callsigns only as a hash
+  // of 10, 12 or 22 bits, which is resolved with this table.
+
+  const WORD_BITS = 64;
+  const BASE = BigInt(HASH_CHARS.length);
+
+  /** hash of a callsign, the given number of bits */
+  function hashCall(call, bits) {
+    let n = 0n;
+    for (const c of call.padEnd(CALL_LEN).slice(0, CALL_LEN)) n = BASE*n + BigInt(HASH_CHARS.indexOf(c));
+    return Number(BigInt.asUintN(WORD_BITS, HASH_MULTIPLIER*n) >> BigInt(WORD_BITS - bits));
+  }
+
+  const named = call => call ? `<${call}>` : UNKNOWN_CALL;
+
+  class Callsigns {
+    #short = {[HASH10]: new Map(), [HASH12]: new Map()};
+    #long = [];                              // {hash, call}, the newest first
+
+    /** number of callsigns in the table */
+    get size() { return this.#long.length; }
+
+    /** remember a callsign, which may stand in < > */
+    add(call) {
+      if (call.startsWith(UNKNOWN_CALL)) return;
+      if (call.startsWith('<')) call = call.slice(1);
+      call = call.split('>')[0].trimEnd();
+      if (call.length < MIN_CALL_LEN || call[0] === ' ') return;
+      for (const bits of [HASH10, HASH12]) this.#short[bits].set(hashCall(call, bits), call);
+      const hash = hashCall(call, HASH22);
+      const known = this.#long.filter(entry => entry.hash === hash);
+      if (known.length) for (const entry of known) entry.call = call;
+      else {
+        this.#long.unshift({hash, call});
+        if (this.#long.length > MAX_CALLS) this.#long.pop();
+      }
+    }
+
+    /** the callsign with this hash as <CALL>, or <...> */
+    find(hash, bits) {
+      return named(bits === HASH22 ? this.#long.find(entry => entry.hash === hash)?.call : this.#short[bits].get(hash));
+    }
+
+    /** the table as text, one entry per line: bits of the hash, hash, callsign */
+    toString() {
+      const lines = [HASH_FILE_HEADER];
+      for (const {hash, call} of this.#long) lines.push(`${HASH22} ${hash} ${call}`);
+      for (const bits of [HASH10, HASH12]) {
+        for (const [hash, call] of [...this.#short[bits]].sort((a, b) => a[0] - b[0])) lines.push(`${bits} ${hash} ${call}`);
+      }
+      return lines.join('\n') + '\n';
+    }
+
+    /** replaces the 22-bit entries and adds to the others; returns how many it read */
+    load(text) {
+      let count = 0;
+      this.#long = [];
+      for (const line of text.split('\n')) {
+        const entry = /^\s*(\d+)\s+(\d+)\s+(\S+)/.exec(line);
+        if (!entry) continue;                // also skips the header
+        const bits = Number(entry[1]), hash = Number(entry[2]), call = entry[3].slice(0, WORD_LEN);
+        if (bits === HASH22 && this.#long.length < MAX_CALLS) this.#long.push({hash, call});
+        else if (bits in this.#short && hash < 2**bits) this.#short[bits].set(hash, call);
+        else continue;
+        count++;
+      }
+      return count;
+    }
+  }
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // message.js -- from the text of a message to its 77 bits and back, after packjt77 of
+  // WSJT-X. Bits are Uint8Arrays of 0 and 1.
+
+  const SECTIONS = (`AB AK AL AR AZ BC CO CT DE EB EMA ENY EPA EWA GA GH IA ID IL IN KS KY LA LAX NS MB MDC ME MI MN MO MS
+MT NC ND NE NFL NH NL NLI NM NNJ NNY TER NTX NV OH OK ONE ONN ONS OR ORG PAC PR QC RI SB SC SCV SD SDG SF SFL SJV SK SNJ
+STX SV TN UT VA VI VT WCF WI WMA WNY WPA WTX WV WWA WY DX PE NB`).split(/\s+/);
+  const STATES = (`AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH
+OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB NU YT PEI DC DR FR GD GR OV ZH ZL`).split(/\s+/);
+  for (let i = 1; i <= 99; i++) STATES.push('X' + String(i).padStart(2, '0'));
+
+  const LETTERS = CALL_CHARS_4.length, ALNUM = CALL_CHARS_2.length, DIGITS = 10, FIELDS = 18;
+  const TELEMETRY_CHECK = new RegExp(`^[0-9A-F]{1,${TELEMETRY_DIGITS}}$`);
+
+  const isInteger = word => /^[+-]?\d+$/.test(word ?? '');
+  const isGrid4 = word => /^[A-R]{2}\d{2}$/.test(word);
+  const isGrid6 = word => /^[A-R]{2}\d{2}[A-X]{2}$/.test(word);
+  const isHashed = word => word?.startsWith('<') ?? false;
+  const inBrackets = word => word.slice(1, word.includes('>') ? word.indexOf('>') : 1);
+  const clamp$1 = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+  const code = c => c.charCodeAt(0);
+  const letter = n => String.fromCharCode(code('A') + n);
+  const twoDigits = n => String(n).padStart(2, '0');
+  const report = db => (db < 0 ? '-' : '+') + twoDigits(Math.abs(db));
+
+  // ---- bits --------------------------------------------------------------------
+
+  class BitWriter {
+    bits = new Uint8Array(MSG_BITS);
+    #at = 0;
+    put(width, value) {
+      let v = BigInt.asUintN(width, BigInt(value));
+      for (let i = width - 1; i >= 0; i--, v >>= 1n) this.bits[this.#at + i] = Number(v & 1n);
+      this.#at += width;
+      return this;
+    }
+    type(i3, n3) {
+      this.#at = i3 === I3_N3 ? N3_BIT : I3_BIT;
+      if (i3 === I3_N3) this.put(TYPE_BITS, n3);
+      this.put(TYPE_BITS, i3);
+      return this.bits;
+    }
+  }
+
+  class BitReader {
+    #bits; #at;
+    constructor(bits, at = 0) { this.#bits = bits; this.#at = at; }
+    get(width) {                             // up to 53 bits
+      let v = 0;
+      for (let i = 0; i < width; i++) v = 2*v + this.#bits[this.#at++];
+      return v;
+    }
+    getBig(width) {
+      let v = 0n;
+      for (let i = 0; i < width; i++) v = 2n*v + BigInt(this.#bits[this.#at++]);
+      return v;
+    }
+  }
+
+  /** i3 and n3 of a message */
+  function messageType(bits) {
+    const r = new BitReader(bits, N3_BIT), n3 = r.get(TYPE_BITS), i3 = r.get(TYPE_BITS);
+    return {i3, n3};
+  }
+
+  // ---- callsigns -----------------------------------------------------------------
+
+  /** the base callsign of a possibly compound one, or null if it is not a valid callsign */
+  function baseCall(word) {
+    if (!word || word.length > CALL_LEN || /[.+\-?]/.test(word)) return null;
+    const slash = word.indexOf('/');
+    if (word.length > BASE_CALL_LEN && slash < 0) return null;
+    let base = word;
+    if (slash >= 0) {
+      const before = word.slice(0, slash), after = word.slice(slash + 1);
+      if (Math.max(before.length, after.length) > BASE_CALL_LEN) return null;
+      if (before && after) base = before.length <= after.length ? after : before;
+    }
+    // a letter among the first two, a digit second or third, then 1 to 3 letters
+    if (!/^(?:[A-Z]|.[A-Z])/.test(base)) return null;
+    if (base[0] === 'Q' && base !== PLACEHOLDER_CALL) return null;
+    return /^(?:..\d|.\d(?!\d))[A-Z]{1,3}$/.test(base) ? base : null;
+  }
+
+  /** where the area digit is, if the callsign fits the 28-bit form, else 0 (counted from 1) */
+  function standardArea(call) {
+    let area = call.length;
+    while (area >= 2 && !/\d/.test(call[area - 1])) area--;
+    const prefix = call.slice(0, area - 1), suffix = call.slice(area);
+    const digits = prefix.replace(/\D/g, '').length, letters = prefix.replace(/[^A-Z]/g, '').length;
+    const suffixLetters = suffix.replace(/[^A-Z]/g, '').length;
+    return area < 2 || area > 3 || letters === 0 || digits >= area - 1 || suffixLetters > 3 ? 0 : area;
+  }
+
+  /** can the callsign be sent in full in a standard message? */
+  const isStandardCall = call => standardArea(call) > 0;
+
+  const mixed = (digits, bases) => digits.reduce((n, d, i) => n*bases[i] + d, 0);
+  const CALL_ALPHABETS = [CALL_CHARS_1, CALL_CHARS_2, CALL_CHARS_3, CALL_CHARS_4, CALL_CHARS_4, CALL_CHARS_4];
+  const CALL_BASES = CALL_ALPHABETS.map(a => a.length);
+
+  /** a callsign, <callsign>, CQ, DE, QRZ or CQ_ with a modifier as a 28-bit number */
+  function packCall(word, calls) {
+    if (word === 'DE') return TOKEN_DE;
+    if (word === 'QRZ') return TOKEN_QRZ;
+    if (word === 'CQ') return TOKEN_CQ;
+    if (/^CQ_\d{3}$/.test(word)) return TOKEN_CQ_NUM + Number(word.slice(3));
+    if (/^CQ_[A-Z]{1,4}$/.test(word)) {
+      return TOKEN_CQ_ABC + mixed([...word.slice(3).padStart(4)].map(c => CALL_CHARS_4.indexOf(c)), [1, LETTERS, LETTERS, LETTERS]);
+    }
+    calls.add(word);
+    if (isHashed(word)) return TOKENS + hashCall(inBrackets(word), HASH22);
+    const area = standardArea(word);
+    if (!area) return TOKENS + hashCall(word, HASH22);
+    const six = (area === 2 ? ' ' + word : word).padEnd(BASE_CALL_LEN).slice(0, BASE_CALL_LEN);
+    return TOKENS + HASHES + mixed([...six].map((c, i) => CALL_ALPHABETS[i].indexOf(c)), CALL_BASES);
+  }
+
+  /** the reverse; null if the number stands for no callsign */
+  function unpackCall(n, calls) {
+    let call;
+    if (n === TOKEN_DE) return 'DE';
+    if (n === TOKEN_QRZ) return 'QRZ';
+    if (n === TOKEN_CQ) return 'CQ';
+    if (n <= TOKEN_CQ_NUM_LAST) return 'CQ_' + String(n - TOKEN_CQ_NUM).padStart(3, '0');
+    if (n <= TOKEN_CQ_ABC_LAST) {
+      call = unmix(n - TOKEN_CQ_ABC, Array(4).fill(CALL_CHARS_4)).trim();
+      return call.includes(' ') ? null : 'CQ_' + call;
+    }
+    if (n < TOKENS + HASHES) return calls.find(n - TOKENS, HASH22);
+    call = unmix(n - TOKENS - HASHES, CALL_ALPHABETS).trim();
+    return call.includes(' ') ? null : call;
+  }
+  function unmix(n, alphabets) {
+    let text = '';
+    for (let i = alphabets.length - 1; i >= 0; i--) {
+      const base = i ? alphabets[i].length : Infinity;
+      text = alphabets[i][n % base] + text;
+      n = Math.floor(n/base);
+    }
+    return text;
+  }
+
+  // ---- grid locators -------------------------------------------------------------
+
+  const packGrid4 = g => mixed([code(g[0]) - code('A'), code(g[1]) - code('A'), +g[2], +g[3]], [1, FIELDS, DIGITS, DIGITS]);
+  const packGrid6 = g => (packGrid4(g)*SUBSQUARES + code(g[4]) - code('A'))*SUBSQUARES + code(g[5]) - code('A');
+
+  /** a locator, or null if the number is too large */
+  function unpackGrid4(n) {
+    const square = n % (DIGITS*DIGITS), fields = Math.floor(n/(DIGITS*DIGITS));
+    return fields < FIELDS*FIELDS ? letter(Math.floor(fields/FIELDS)) + letter(fields % FIELDS) + twoDigits(square) : null;
+  }
+  /** base: SUBSQUARES, or SUBSQUARES_OPT if the last two letters can be missing */
+  function unpackGrid6(n, base) {
+    const grid = unpackGrid4(Math.floor(n/(base*base))), a = Math.floor(n/base) % base, b = n % base;
+    if (!grid || (a === SUBSQUARES && b === SUBSQUARES)) return grid;
+    return grid + letter(a) + letter(b);
+  }
+
+  // ---- free text -----------------------------------------------------------------
+
+  const TEXT_BASE = BigInt(FREE_TEXT_CHARS.length);
+  function packText(text) {
+    let n = 0n;
+    for (const c of text.slice(0, FREE_TEXT_LEN).trimEnd()) n = n*TEXT_BASE + BigInt(Math.max(FREE_TEXT_CHARS.indexOf(c), 0));
+    return new BitWriter().put(N3_BIT, n).type(I3_N3, N3_FREE_TEXT);
+  }
+  function unpackText(bits) {
+    let n = new BitReader(bits).getBig(N3_BIT), text = '';
+    for (let i = 0; i < FREE_TEXT_LEN; i++, n /= TEXT_BASE) text = FREE_TEXT_CHARS[Number(n % TEXT_BASE)] + text;
+    return text.trim();
+  }
+
+  // ---- packing, one function per type of message -----------------------------------
+  // Each returns the bits, or null if the words do not have its form.
+
+  /** K1ABC RR73; W9XYZ <KH1/KH7Z> -08 */
+  function packDxpedition(w, calls) {
+    if (w.length !== 5 || w[1] !== 'RR73;' || !/^<.*>/.test(w[3]) || !isInteger(w[4])) return null;
+    if (!baseCall(w[0]) || !baseCall(w[2])) return null;
+    const n = clamp$1(Math.trunc((Number(w[4]) + DXP_REPORT_OFFSET)/2), 0, DXP_REPORT_MAX);
+    const a = packCall(w[0], calls), b = packCall(w[2], calls);
+    calls.add(w[3]);
+    return new BitWriter().put(CALL_BITS, a).put(CALL_BITS, b).put(HASH10, hashCall(inBrackets(w[3]), HASH10))
+      .put(DXP_REPORT_BITS, n).type(I3_N3, N3_DXPEDITION);
+  }
+
+  /** W9XYZ K1ABC R 17B EMA */
+  function packFieldDay(w, calls) {
+    if (w.length < 4 || w.length > 5 || !baseCall(w[0]) || !baseCall(w[1])) return null;
+    const roger = w[2] === 'R', section = SECTIONS.indexOf(w.at(-1)) + 1, entry = /^(\d{1,2})([A-H])$/.exec(w.at(-2));
+    if (!section || !entry || roger !== (w.length === 5)) return null;
+    const tx = Number(entry[1]);
+    if (tx < 1 || tx > FD_TX_MAX) return null;
+    const many = tx > FD_TX_PER_TYPE;
+    return new BitWriter().put(CALL_BITS, packCall(w[0], calls)).put(CALL_BITS, packCall(w[1], calls)).put(1, roger)
+      .put(FD_TX_BITS, tx - 1 - (many ? FD_TX_PER_TYPE : 0)).put(FD_CLASS_BITS, code(entry[2]) - code('A'))
+      .put(FD_SECTION_BITS, section).type(I3_N3, many ? N3_FIELD_DAY_2 : N3_FIELD_DAY);
+  }
+
+  /** 123456789ABCDEF012 */
+  function packTelemetry(text) {
+    if (!TELEMETRY_CHECK.test(text)) return null;
+    const digits = text.padStart(TELEMETRY_DIGITS, '0'), out = new BitWriter();
+    for (let i = 0; i < TELEMETRY_BITS.length; i++) {
+      const group = parseInt(digits.slice(i*TELEMETRY_GROUP, (i + 1)*TELEMETRY_GROUP), 16);
+      if (group >= 2**TELEMETRY_BITS[i]) return null;
+      out.put(TELEMETRY_BITS[i], group);
+    }
+    return out.type(I3_N3, N3_TELEMETRY);
+  }
+
+  /** K1ABC FN42 37, PJ4/K1ABC 37 or K1ABC/VE3 37 */
+  function packWspr(w, calls) {
+    const power = w.at(-1) ?? '', dbm = Math.round(WSPR_DBM_SCALE*Math.min(Number(power), WSPR_DBM_MAX)), out = new BitWriter();
+    if (!/^\d{1,2}$/.test(power)) return null;
+    if (w.length === 3 && w[0].length >= MIN_CALL_LEN && w[0].length <= BASE_CALL_LEN && isGrid4(w[1])) {
+      return out.put(CALL_BITS, packCall(w[0], calls)).put(GRID4_BITS, packGrid4(w[1])).put(WSPR_DBM_BITS, dbm)
+        .type(I3_N3, N3_WSPR);
+    }
+    if (w.length !== 2 || w[0].length < 5 || w[0].length > 10) return null;
+    const parts = /^([A-Z0-9]+)\/([A-Z0-9]+)$/.exec(w[0]), base = baseCall(w[0]);
+    if (!parts || !base) return null;
+    const [, before, after] = parts;
+    const value = text => mixed([...text].map(c => CALL_CHARS_2.indexOf(c)), Array(text.length).fill(ALNUM));
+    let affix;
+    if (after.length === 3 && !/\d$/.test(after)) return null;
+    if (before.length <= 3) affix = value(before);
+    else if (after.length <= 2) affix = WSPR_PREFIXES + value(after);
+    else if (after.length === 3) affix = WSPR_PREFIXES + value(after.slice(0, 2))*DIGITS + Number(after[2]);
+    else return null;
+    return out.put(CALL_BITS, packCall(base, calls)).put(WSPR_PREFIX_BITS, affix).put(WSPR_DBM_BITS, dbm).put(1, 1)
+      .type(I3_N3, N3_WSPR);
+  }
+
+  /** CQ K1ABC FN42, K1ABC W9XYZ R-09, K1ABC/P <PJ4/W9XYZ> RR73 and so on */
+  function packStandard(w, calls) {
+    if (w.length < 2 || w.length > 4) return null;
+    const hashed = word => isHashed(word) && word.indexOf('>') >= 4, last = w.at(-1);
+    const token = /^(?:DE|CQ|QRZ|CQ_.*)$/.test(w[0]);
+    if (!(token || hashed(w[0]) || baseCall(w[0])) || !(hashed(w[1]) || baseCall(w[1]))) return null;
+    if ((isHashed(w[0]) && w[1].includes('/')) || (isHashed(w[1]) && w[0].includes('/'))) return null;
+    if (w.length === 4 && w[2] !== 'R') return null;
+    let roger = 0, end;
+    if (w.length === 2) {
+      if (w[1].includes('/')) return null;
+      end = MAX_GRID4 + REPORT_BLANK;
+    } else if (/^[A-R]{2}\d{2}/.test(last)) {
+      roger = w[2] === 'R' ? 1 : 0;            // RR73 is sent as a locator, too
+      end = packGrid4(last);
+    } else if (/^R?[+-]\d+$/.test(last)) {
+      roger = last[0] === 'R' ? 1 : 0;
+      let db = Number(last.slice(roger));
+      if (db >= REPORT_WRAP_MIN && db <= REPORT_WRAP_MAX) db += REPORT_WRAP;
+      end = MAX_GRID4 + REPORT_OFFSET + db;
+    } else {
+      const known = {RRR: REPORT_RRR, 73: REPORT_73}[last];
+      if (!known) return null;
+      end = MAX_GRID4 + known;
+    }
+    const portable = w.slice(0, 2).some(word => /...\/P$/.test(word));
+    const callOf = word => token && word === w[0] || isHashed(word) ? word : baseCall(word);
+    const affix = word => /...\/[PR]$/.test(word) ? 1 : 0;
+    return new BitWriter().put(CALL_BITS, packCall(callOf(w[0]), calls)).put(1, affix(w[0]))
+      .put(CALL_BITS, packCall(callOf(w[1]), calls)).put(1, affix(w[1])).put(1, roger).put(GRID4_BITS, end)
+      .type(portable ? I3_STANDARD_P : I3_STANDARD);
+  }
+
+  /** TU; W9XYZ K1ABC R 579 MA or W9XYZ G8ABC 559 0013 */
+  function packRtty(words, calls) {
+    const thanks = words[0] === 'TU;', w = thanks ? words.slice(1) : words, roger = w[2] === 'R';
+    if (words.length < 4 || words.length > 6 || w.length !== (roger ? 5 : 4) || !baseCall(w[0]) || !baseCall(w[1])) return null;
+    const rst = w.at(-2), last = w.at(-1), state = STATES.indexOf(last) + 1;
+    if (!/^5[2-9]9$/.test(rst)) return null;
+    const serial = isInteger(last) ? Number(last) : 0;
+    if (!state && serial <= 0) return null;
+    return new BitWriter().put(1, thanks).put(CALL_BITS, packCall(w[0], calls)).put(CALL_BITS, packCall(w[1], calls)).put(1, roger)
+      .put(RTTY_REPORT_BITS, clamp$1((Number(rst) - RTTY_REPORT_BASE)/10, 0, RTTY_REPORT_MAX))
+      .put(RTTY_EXCH_BITS, state ? RTTY_STATE_BASE + state : serial).type(I3_RTTY);
+  }
+
+  const CALL58_BASE = BigInt(HASH_CHARS.length);
+
+  /** CQ PJ4/K1ABC, <W9XYZ> PJ4/K1ABC RRR or PJ4/K1ABC <W9XYZ> 73 */
+  function packNonstandard(w, calls) {
+    if (w.length !== 2 && w.length !== 3) return null;
+    const cq = w[0] === 'CQ', bare = w.slice(0, 2).map(word => isHashed(word) ? word.slice(1, -1) : word);
+    const end = cq ? 0 : NONSTD_ENDS.indexOf(w[2] ? ' ' + w[2] : '');
+    if (cq ? w.length > 2 || w[1].length <= 4 : !w.slice(0, 2).some(isHashed)) return null;
+    if (end < 0 || bare.every(call => baseCall(call) === call)) return null;
+    const flip = !cq && !isHashed(w[0]), full = flip ? bare[0] : bare[1], other = w[flip ? 1 : 0];
+    if (!/^[A-Z0-9/]{1,11}$/.test(full)) return null;
+    let n = 0n;
+    for (const c of full.padStart(CALL_LEN)) n = n*CALL58_BASE + BigInt(HASH_CHARS.indexOf(c));
+    calls.add(cq ? w[1] : other);
+    return new BitWriter().put(HASH12, cq ? 0 : hashCall(inBrackets(other), HASH12)).put(CALL58_BITS, n).put(1, flip)
+      .put(NONSTD_REPORT_BITS, end).put(1, cq).type(I3_NONSTANDARD);
+  }
+
+  /** <PA3XYZ> <G4ABC/P> R 590003 IO91NP */
+  function packEuVhf(w, calls) {
+    const roger = w[2] === 'R', exchange = Number(w.at(-2));
+    if (w.length !== (roger ? 5 : 4) || !isHashed(w[0]) || !isHashed(w[1]) || !isInteger(w.at(-2)) || !isGrid6(w.at(-1))) return null;
+    if (exchange < VHF_EXCH_MIN || exchange > VHF_EXCH_MAX) return null;
+    calls.add(w[1]);
+    calls.add(w[0]);                         // last: it is the one with the short hash
+    return new BitWriter().put(HASH12, hashCall(inBrackets(w[0]), HASH12)).put(HASH22, hashCall(inBrackets(w[1]), HASH22))
+      .put(1, roger).put(VHF_REPORT_BITS, Math.floor(exchange/VHF_EXCH_DIV) - VHF_REPORT_BASE)
+      .put(VHF_SERIAL_BITS, Math.min(exchange % VHF_EXCH_DIV, VHF_SERIAL_MAX)).put(GRID6_BITS, packGrid6(w.at(-1)))
+      .type(I3_EU_VHF);
+  }
+
+  /** The 77 bits of a message. Text that has no other form becomes free text of 13
+   * characters. Callsigns in it are added to calls. */
+  function pack(message, calls) {
+    const text = message.slice(0, MSG_LEN).trim().replace(/ +/g, ' ').toUpperCase();
+    const w = text ? text.split(' ').map(word => word.slice(0, WORD_LEN)) : [];
+    const special = /^(?:CQ|DE|QRZ)$/.test(w[0] ?? '');
+    if (w[0] === 'CQ' && w.length >= 3 && baseCall(w[2])) w.splice(0, 2, ('CQ_' + w[1]).slice(0, WORD_LEN));
+    return (special ? null : packDxpedition(w, calls) ?? packFieldDay(w, calls) ?? packTelemetry(text))
+      ?? packWspr(w, calls) ?? packStandard(w, calls) ?? packRtty(w, calls) ?? packNonstandard(w, calls) ?? packEuVhf(w, calls)
+      ?? packText(text);
+  }
+
+  // ---- unpacking -----------------------------------------------------------------
+
+  /** The text of 77 received bits, or null if they are no valid message. Callsigns are
+   * looked up in calls; learn: and also added to it. mine: {myCall, hisCall}, if known. */
+  function unpack(bits, calls, {learn = true, myCall = '', hisCall = ''} = {}) {
+    const {i3, n3} = messageType(bits), r = new BitReader(bits);
+    const add = call => { if (learn) calls.add(call); };
+    const isMine = (hash, size) => myCall.length >= MIN_CALL_LEN && hash === hashCall(myCall, size);
+    const call28 = () => unpackCall(r.get(CALL_BITS), calls);
+    const isToken = call => /^(?:DE|QRZ|CQ)$/.test(call);
+    let text = null;
+
+    if (i3 === I3_N3 && n3 === N3_FREE_TEXT) text = unpackText(bits) || null;
+    else if (i3 === I3_N3 && n3 === N3_DXPEDITION) {
+      const a = call28(), b = call28(), n10 = r.get(HASH10), db = 2*r.get(DXP_REPORT_BITS) - DXP_REPORT_OFFSET;
+      if (!a || !b || isToken(a) || isToken(b)) return null;
+      const his = hisCall.length >= MIN_CALL_LEN && hashCall(hisCall, HASH10) === n10;
+      text = `${a} RR73; ${b} ${his ? `<${hisCall}>` : calls.find(n10, HASH10)} ${report(db)}`;
+    } else if (i3 === I3_N3 && (n3 === N3_FIELD_DAY || n3 === N3_FIELD_DAY_2)) {
+      const a = call28(), b = call28(), roger = r.get(1), tx = r.get(FD_TX_BITS) + 1 + (n3 === N3_FIELD_DAY_2 ? FD_TX_PER_TYPE : 0);
+      const kind = letter(r.get(FD_CLASS_BITS)), section = SECTIONS[r.get(FD_SECTION_BITS) - 1];
+      if (!a || !b || isToken(a) || isToken(b) || !section) return null;
+      text = `${a} ${b} ${roger ? 'R ' : ''}${tx}${kind} ${section}`;
+    } else if (i3 === I3_N3 && n3 === N3_TELEMETRY) {
+      text = TELEMETRY_BITS.map(n => r.get(n).toString(16).toUpperCase().padStart(TELEMETRY_GROUP, '0')).join('').replace(/^0+/, '');
+    } else if (i3 === I3_N3 && n3 === N3_WSPR) text = unpackWspr(bits, r, calls, add);
+    else if (i3 === I3_STANDARD || i3 === I3_STANDARD_P) {
+      const ends = i3 === I3_STANDARD ? '/R' : '/P', words = [];
+      for (let i = 0; i < 2; i++) {
+        const n = r.get(CALL_BITS), affix = r.get(1);
+        let call = i === 0 && isMine(n - TOKENS, HASH22) ? `<${myCall}>` : unpackCall(n, calls);
+        if (!call) return null;
+        if (i === 0) call = call.replace(/^CQ_/, 'CQ ');
+        if (!isHashed(call) && !/^(?:DE|CQ)(?: |$)/.test(call)) {
+          if (affix) call += ends;
+          add(call);
+        }
+        words.push(call);
+      }
+      const roger = r.get(1), end = r.get(GRID4_BITS), cq = /^CQ(?: |$)/.test(words[0]);
+      if (end <= MAX_GRID4) {
+        const grid = unpackGrid4(end);
+        if (!grid || (cq && roger)) return null;
+        words.push(...roger ? ['R', grid] : [grid]);
+      } else {
+        let n = end - MAX_GRID4;
+        if (cq && n >= REPORT_RRR) return null;
+        if (n >= REPORT_FIRST) {
+          n -= REPORT_OFFSET;
+          if (n > REPORT_MAX) n -= REPORT_WRAP;
+          words.push((roger ? 'R' : '') + report(n));
+        } else if (n !== REPORT_BLANK) words.push({[REPORT_RRR]: 'RRR', [REPORT_RR73]: 'RR73', [REPORT_73]: '73'}[n]);
+      }
+      text = words.join(' ');
+    } else if (i3 === I3_RTTY) {
+      const thanks = r.get(1), a = call28(), b = call28(), roger = r.get(1), rst = RTTY_REPORT_BASE + 10*r.get(RTTY_REPORT_BITS);
+      const n = r.get(RTTY_EXCH_BITS), state = STATES[n - RTTY_STATE_BASE - 1];
+      if (!a || !b) return null;
+      text = `${thanks ? 'TU; ' : ''}${a} ${b}${roger ? ' R' : ''}`;
+      if (state) text += ` ${rst} ${state}`;
+      else if (n >= 1 && n < RTTY_STATE_BASE) text += ` ${rst} ${String(n).padStart(4, '0')}`;
+    } else if (i3 === I3_NONSTANDARD) {
+      const n12 = r.get(HASH12);
+      let n = r.getBig(CALL58_BITS), full = '';
+      for (let i = 0; i < CALL_LEN; i++, n /= CALL58_BASE) full = HASH_CHARS[Number(n % CALL58_BASE)] + full;
+      full = full.trim();
+      const flip = r.get(1), end = r.get(NONSTD_REPORT_BITS), cq = r.get(1);
+      let other = calls.find(n12, HASH12);
+      add(full);
+      if (!flip && isMine(n12, HASH12) && (other === UNKNOWN_CALL || full === hisCall)) other = `<${myCall}>`;
+      if (cq) text = `CQ ${flip ? other : full}`;
+      else text = (flip ? `${full} ${other}` : `${other} ${full}`) + NONSTD_ENDS[end];
+    } else if (i3 === I3_EU_VHF) {
+      const n12 = r.get(HASH12), n22 = r.get(HASH22), roger = r.get(1), rs = VHF_REPORT_BASE + r.get(VHF_REPORT_BITS);
+      const serial = r.get(VHF_SERIAL_BITS), grid = r.get(GRID6_BITS);
+      if (grid >= MAX_GRID6) return null;
+      const a = isMine(n12, HASH12) ? `<${myCall}>` : calls.find(n12, HASH12);
+      text = `${a} ${calls.find(n22, HASH22)} ${roger ? 'R ' : ''}${rs}${String(serial).padStart(4, '0')} ${unpackGrid6(grid, SUBSQUARES)}`;
+    }
+    if (text === null || text.startsWith('CQ <')) return null;
+    return text.slice(0, MSG_LEN).trimEnd();
+  }
+
+  function unpackWspr(bits, r, calls, add) {
+    const inFull = !bits[WSPR_KIND_BIT] && !bits[WSPR_KIND_BIT + 1], hashed = bits[WSPR_KIND_BIT] && !bits[WSPR_KIND_BIT + 1];
+    if (hashed) {                            // <PJ4/K1ABC> FK52UD
+      const call = calls.find(r.get(HASH22), HASH22), grid = unpackGrid6(r.get(GRID6_BITS), SUBSQUARES_OPT);
+      return grid && `${call} ${grid}`;
+    }
+    const call = unpackCall(r.get(CALL_BITS), calls);
+    if (inFull) {                            // K1ABC FN42 37
+      const grid = unpackGrid4(r.get(GRID4_BITS));
+      if (!call || !grid) return null;
+      add(call);
+      return `${call} ${grid} ${wsprDbm(r.get(WSPR_DBM_BITS))}`;
+    }
+    let affix = r.get(WSPR_PREFIX_BITS), full;          // PJ4/K1ABC 37 or K1ABC/VE3 37
+    if (!call) return null;
+    if (affix < WSPR_PREFIXES) full = `${affix.toString(ALNUM).toUpperCase()}/${call}`;
+    else {
+      affix -= WSPR_PREFIXES;
+      if (affix >= ALNUM*ALNUM*DIGITS) return null;
+      const text = affix < ALNUM*ALNUM ? affix.toString(ALNUM) : Math.floor(affix/DIGITS).toString(ALNUM).padStart(2, '0') + affix % DIGITS;
+      full = `${call}/${text.toUpperCase()}`;
+    }
+    add(full);
+    return `${full} ${wsprDbm(r.get(WSPR_DBM_BITS))}`;
+  }
+  const wsprDbm = n => Math.round(n/WSPR_DBM_SCALE);
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // candidate.js -- demodulate and decode one candidate.
+
+  const {COSTAS, COSTAS_ARRAYS, COSTAS_LEN, COSTAS_STEP, DATA_SYMBOLS, DOWN_FFT, DOWN_SAMPLES, DOWN_SYMBOL, LDPC_N, SYMBOLS,
+    SYMBOL_BITS, TAPER_BINS, TONES, TWO_PI} = C;
+
+  const FAILED_SYNC = 1, FAILED = 2;
+
+  /** the 79 tones of a message */
+  function tonesOf(bits) {
+    const word = encode$1(bits), tones = new Uint8Array(SYMBOLS);
+    for (let a = 0; a < COSTAS_ARRAYS; a++) tones.set(COSTAS, a*COSTAS_STEP);
+    for (let k = 0; k < DATA_SYMBOLS; k++) {
+      const i = SYMBOL_BITS*k;
+      tones[dataSymbol(k)] = GRAY_MAP[4*word[i] + 2*word[i + 1] + word[i + 2]];
+    }
+    return tones;
+  }
+  /** where data symbol k is among the 79 symbols */
+  const dataSymbol = k => k + COSTAS_LEN*(k < DATA_SYMBOLS/2 ? 1 : 2);
+
+  // ---- the band of the candidate at 200 samples per second ---------------------------
+
+  const PAD$1 = 2*DOWN_SYMBOL;                 // zeros on both sides of the samples
+  const re = new Float64Array(DOWN_SAMPLES + 2*PAD$1), im = new Float64Array(re.length);
+  const fft = new FFT(DOWN_FFT);
+  const taper = Float64Array.from({length: TAPER_BINS + 1}, (_, i) => (1 + Math.cos(i*TWO_PI/2/TAPER_BINS))/2);
+  const DF = SAMPLE_RATE/BAND_FFT;
+
+  /** Cuts the band f0 - 1.5 ... f0 + 8.5 tones out of the spectrum of the recording, moves
+   * f0 to zero and transforms back, into re and im. */
+  function downsample(spectrum, f0) {
+    const zero = Math.round(f0/DF), first = Math.round((f0 - BAND_BELOW*BAUD)/DF), last = Math.round((f0 + BAND_ABOVE*BAUD)/DF);
+    const count = last - first + 1, below = zero - first;    // the first ones are negative frequencies
+    const {re: sr, im: si} = spectrum, xr = fft.inI, xi = fft.inR;         // swapped: the inverse transform
+    xr.fill(0, count - below, DOWN_FFT - below);
+    xi.fill(0, count - below, DOWN_FFT - below);
+    for (let q = 0; q < count; q++) {
+      const edge = Math.min(q, count - 1 - q), t = edge <= TAPER_BINS ? taper[TAPER_BINS - edge] : 1;
+      const i = q < below ? DOWN_FFT - below + q : q - below;
+      xr[i] = sr[first + q]*t;
+      xi[i] = si[first + q]*t;
+    }
+    fft.run(count - below, below);
+    const yr = fft.outI, yi = fft.outR, scale = 1/Math.sqrt(BAND_FFT*DOWN_FFT);
+    for (let i = 0; i < DOWN_SAMPLES; i++) { re[PAD$1 + i] = yr[i]*scale; im[PAD$1 + i] = yi[i]*scale; }
+  }
+
+  // ---- synchronisation ---------------------------------------------------------------
+
+  // e^(-2 pi i t k/32) for tone t and sample k
+  const toneR = new Float64Array(TONES*DOWN_SYMBOL), toneI = new Float64Array(TONES*DOWN_SYMBOL);
+  for (let t = 0; t < TONES; t++) {
+    for (let k = 0; k < DOWN_SYMBOL; k++) {
+      toneR[t*DOWN_SYMBOL + k] = Math.cos(TWO_PI*t*k/DOWN_SYMBOL);
+      toneI[t*DOWN_SYMBOL + k] = -Math.sin(TWO_PI*t*k/DOWN_SYMBOL);
+    }
+  }
+  const inside = at => at >= 0 && at + DOWN_SYMBOL <= DOWN_SAMPLES;
+  const LAST_START = DOWN_SAMPLES + DOWN_SYMBOL;
+
+  /** The start among from ... to where the sync tones have the most power. Between two
+   * neighbouring starts each sum over 32 samples loses its first and gains one more. */
+  function bestStart(from, to, least) {
+    const count = to - from + 1, power = new Float64Array(count);
+    for (let a = 0; a < COSTAS_ARRAYS; a++) {
+      for (let n = 0; n < COSTAS_LEN; n++) {
+        const at = from + (n + a*COSTAS_STEP)*DOWN_SYMBOL, row = COSTAS[n]*DOWN_SYMBOL;
+        if (at + count < 0 || at > LAST_START - count) continue;          // all of them outside
+        let zr = 0, zi = 0;
+        for (let k = 0, i = PAD$1 + at; k < DOWN_SYMBOL; k++, i++) {
+          const c = toneR[row + k], s = toneI[row + k];
+          zr += re[i]*c - im[i]*s;
+          zi += re[i]*s + im[i]*c;
+        }
+        for (let k = 0; ; k++) {
+          if (inside(at + k)) power[k] += zr*zr + zi*zi;
+          if (k === count - 1) break;
+          const i = PAD$1 + at + k, c = toneR[row + (k & 31)], s = toneI[row + (k & 31)];
+          const dr = re[i + DOWN_SYMBOL] - re[i], di = im[i + DOWN_SYMBOL] - im[i];
+          zr += dr*c - di*s;
+          zi += dr*s + di*c;
+        }
+      }
+    }
+    let best = least, start = least === 0 ? 0 : from;
+    for (let k = 0; k < count; k++) if (power[k] > best) { best = power[k]; start = from + k; }
+    return start;
+  }
+
+  const SIDES = (FREQ_OFFSETS - 1)/2;      // offsets on each side of 0
+  const offsetR = new Float64Array((SIDES + 1)*DOWN_SYMBOL), offsetI = new Float64Array((SIDES + 1)*DOWN_SYMBOL);
+  for (let f = 0; f <= SIDES; f++) {
+    for (let k = 0; k < DOWN_SYMBOL; k++) {
+      offsetR[f*DOWN_SYMBOL + k] = Math.cos(TWO_PI*f*FREQ_STEP*k/DOWN_RATE);
+      offsetI[f*DOWN_SYMBOL + k] = Math.sin(TWO_PI*f*FREQ_STEP*k/DOWN_RATE);
+    }
+  }
+  const shiftedR = new Float64Array(DOWN_SYMBOL), shiftedI = new Float64Array(DOWN_SYMBOL);
+
+  /** The frequency offset, in steps, with the most power in the sync tones. Offsets f and -f
+   * share their sums with cos and sin. */
+  function bestOffset(start) {
+    const power = new Float64Array(FREQ_OFFSETS);
+    for (let a = 0; a < COSTAS_ARRAYS; a++) {
+      for (let n = 0; n < COSTAS_LEN; n++) {
+        const at = start + (n + a*COSTAS_STEP)*DOWN_SYMBOL, row = COSTAS[n]*DOWN_SYMBOL;
+        if (!inside(at)) continue;
+        for (let k = 0, i = PAD$1 + at; k < DOWN_SYMBOL; k++, i++) {
+          const c = toneR[row + k], s = toneI[row + k];
+          shiftedR[k] = re[i]*c - im[i]*s;
+          shiftedI[k] = re[i]*s + im[i]*c;
+        }
+        for (let f = 0; f <= SIDES; f++) {
+          let ar = 0, ai = 0, br = 0, bi = 0;
+          for (let k = 0, o = f*DOWN_SYMBOL; k < DOWN_SYMBOL; k++, o++) {
+            const c = offsetR[o], s = offsetI[o], x = shiftedR[k], y = shiftedI[k];
+            ar += x*c; ai += y*c; br += x*s; bi += y*s;
+          }
+          power[SIDES + f] += (ar + bi)**2 + (ai - br)**2;
+          if (f) power[SIDES - f] += (ar - bi)**2 + (ai + br)**2;
+        }
+      }
+    }
+    let best = 0, offset = 0;
+    for (let f = 0; f < FREQ_OFFSETS; f++) if (power[f] > best) { best = power[f]; offset = f - SIDES; }
+    return offset;
+  }
+
+  // ---- soft bits ---------------------------------------------------------------------
+
+  const HALF$2 = Math.SQRT1_2;
+  const outR = new Float64Array(TONES), outI = new Float64Array(TONES);
+  const twiddleR = new Float64Array(3*TONES), twiddleI = new Float64Array(3*TONES);
+  for (let a = 1; a < 4; a++) {
+    for (let k = 0; k < TONES; k++) {
+      twiddleR[(a - 1)*TONES + k] = Math.cos(TWO_PI*a*k/DOWN_SYMBOL);
+      twiddleI[(a - 1)*TONES + k] = -Math.sin(TWO_PI*a*k/DOWN_SYMBOL);
+    }
+  }
+  const eightR = new Float64Array(TONES), eightI = new Float64Array(TONES);
+
+  /** Amplitudes of the 8 tones of the symbol at i, into outR and outI: bins 0-7 of a DFT of
+   * 32 points, as 4 FFTs of 8 points and a sum with twiddle factors. */
+  function symbolTones(i) {
+    for (let a = 0; a < 4; a++) {
+      const p = i + a;
+      const r0 = re[p], i0 = im[p], r1 = re[p + 4], i1 = im[p + 4], r2 = re[p + 8], i2 = im[p + 8], r3 = re[p + 12], i3 = im[p + 12];
+      const r4 = re[p + 16], i4 = im[p + 16], r5 = re[p + 20], i5 = im[p + 20], r6 = re[p + 24], i6 = im[p + 24], r7 = re[p + 28], i7 = im[p + 28];
+      const s0r = r0 + r4, s0i = i0 + i4, d0r = r0 - r4, d0i = i0 - i4, s1r = r1 + r5, s1i = i1 + i5, d1r = r1 - r5, d1i = i1 - i5;
+      const s2r = r2 + r6, s2i = i2 + i6, d2r = r2 - r6, d2i = i2 - i6, s3r = r3 + r7, s3i = i3 + i7, d3r = r3 - r7, d3i = i3 - i7;
+      const ar = s0r + s2r, ai = s0i + s2i, br = s1r + s3r, bi = s1i + s3i, cr = s0r - s2r, ci = s0i - s2i, dr = s1r - s3r, di = s1i - s3i;
+      eightR[0] = ar + br; eightI[0] = ai + bi; eightR[4] = ar - br; eightI[4] = ai - bi;
+      eightR[2] = cr + di; eightI[2] = ci - dr; eightR[6] = cr - di; eightI[6] = ci + dr;
+      const mr = (d1r - d3r)*HALF$2, mi = (d1i - d3i)*HALF$2, qr = (d1r + d3r)*HALF$2, qi = (d1i + d3i)*HALF$2;
+      const er = d0r + d2i, ei = d0i - d2r, fr = mr + qi, fi = mi - qr, gr = d0r - d2i, gi = d0i + d2r, hr = qi - mr, hi = -qr - mi;
+      eightR[1] = er + fr; eightI[1] = ei + fi; eightR[5] = er - fr; eightI[5] = ei - fi;
+      eightR[3] = gr + hr; eightI[3] = gi + hi; eightR[7] = gr - hr; eightI[7] = gi - hi;
+      if (a === 0) for (let k = 0; k < TONES; k++) { outR[k] = eightR[k]; outI[k] = eightI[k]; }
+      else for (let k = 0, w = (a - 1)*TONES; k < TONES; k++, w++) {
+        const c = twiddleR[w], s = twiddleI[w];
+        outR[k] += eightR[k]*c - eightI[k]*s;
+        outI[k] += eightR[k]*s + eightI[k]*c;
+      }
+    }
+  }
+
+  const tonePower = new Float64Array(SYMBOLS*TONES);
+  const ampR$1 = new Float64Array(SYMBOLS*TONES), ampI$1 = new Float64Array(SYMBOLS*TONES);      // in the order of the bits they stand for
+  function demodulateSymbol(start, k) {
+    const at = start + k*DOWN_SYMBOL, o = k*TONES;
+    if (inside(at)) symbolTones(PAD$1 + at);
+    else { outR.fill(0); outI.fill(0); }
+    for (let t = 0; t < TONES; t++) {
+      const gray = GRAY_MAP[t];
+      tonePower[o + t] = outR[t]*outR[t] + outI[t]*outI[t];
+      ampR$1[o + t] = outR[gray];
+      ampI$1[o + t] = outI[gray];
+    }
+  }
+
+  /** Demodulates the 21 sync symbols; returns how many have their strongest tone in the
+   * right place. */
+  function syncSymbols(start) {
+    let good = 0;
+    for (let a = 0; a < COSTAS_ARRAYS; a++) {
+      for (let n = 0; n < COSTAS_LEN; n++) {
+        const k = n + a*COSTAS_STEP, o = k*TONES;
+        demodulateSymbol(start, k);
+        let best = 0;
+        for (let t = 1; t < TONES; t++) if (tonePower[o + t] > tonePower[o + best]) best = t;
+        if (best === COSTAS[n]) good++;
+      }
+    }
+    return good;
+  }
+
+  const llr = Array.from({length: LLR_SETS}, () => new Float64Array(LDPC_N));
+  const max = (a, b) => a > b ? a : b;
+  /** The three bits of a tone number: the strongest pattern with the bit set, minus the
+   * strongest with it clear, from the largest power for each value of the number. ratio: gets
+   * the same relative to the larger one. */
+  function bitMetrics(m, at, set, ratio, bit) {
+    const m0 = m[at], m1 = m[at + 1], m2 = m[at + 2], m3 = m[at + 3], m4 = m[at + 4], m5 = m[at + 5], m6 = m[at + 6], m7 = m[at + 7];
+    const a01 = max(m0, m1), a23 = max(m2, m3), a45 = max(m4, m5), a67 = max(m6, m7);
+    putMetric(max(a45, a67), max(a01, a23), set, ratio, bit);
+    putMetric(max(a23, a67), max(a01, a45), set, ratio, bit + 1);
+    putMetric(max(max(m1, m3), max(m5, m7)), max(max(m0, m2), max(m4, m6)), set, ratio, bit + 2);
+  }
+  function putMetric(one, zero, set, ratio, bit) {
+    if (bit >= LDPC_N) return;
+    const a = Math.sqrt(one), b = Math.sqrt(zero);
+    set[bit] = a - b;
+    if (ratio) ratio[bit] = a > b ? (a - b)/a : b > 0 ? (a - b)/b : 0;
+  }
+  /** scales the values to the same spread */
+  function normalize(set) {
+    let sum = 0, squares = 0;
+    for (let i = 0; i < LDPC_N; i++) { sum += set[i]; squares += set[i]*set[i]; }
+    const mean = sum/LDPC_N, square = squares/LDPC_N, variance = square - mean*mean;
+    const scale = LLR_SCALE/Math.sqrt(variance > 0 ? variance : square);
+    for (let i = 0; i < LDPC_N; i++) set[i] *= scale;
+  }
+
+  const largest = new Float64Array(3*TONES); // for each symbol of a group and each of its tones
+  /** Soft bits from the data symbols: for groups of 1, 2 and 3 symbols, the largest power of
+   * the sum of tone amplitudes over all tone patterns with a bit set, compared with the same
+   * for the bit clear. The largest powers are kept per tone of each symbol, which serves all
+   * its bits. A group that runs past the data borrows the next (sync) symbol, as in WSJT-X. */
+  function softBits(start) {
+    for (let k = 0; k < DATA_SYMBOLS; k++) demodulateSymbol(start, dataSymbol(k));
+    const half = DATA_SYMBOLS/2, m = largest;
+    for (let h = 0; h < 2; h++) {
+      const first = dataSymbol(h*half), bit = h*half*SYMBOL_BITS;
+      for (let k = 0; k < half; k++) {
+        const o = (first + k)*TONES;
+        for (let t = 0; t < TONES; t++) m[t] = ampR$1[o + t]*ampR$1[o + t] + ampI$1[o + t]*ampI$1[o + t];
+        bitMetrics(m, 0, llr[0], llr[3], bit + SYMBOL_BITS*k);
+      }
+      for (let k = 0; k < half; k += 2) {
+        const o = (first + k)*TONES, p = o + TONES;
+        m.fill(-1);
+        for (let i = 0; i < TONES; i++) {
+          const xr = ampR$1[o + i], xi = ampI$1[o + i];
+          let most = -1;
+          for (let j = 0; j < TONES; j++) {
+            const a = xr + ampR$1[p + j], b = xi + ampI$1[p + j], v = a*a + b*b;
+            most = Math.max(v, most);
+            m[TONES + j] = Math.max(v, m[TONES + j]);
+          }
+          m[i] = most;
+        }
+        for (let n = 0; n < 2; n++) bitMetrics(m, n*TONES, llr[1], null, bit + SYMBOL_BITS*(k + n));
+      }
+      for (let k = 0; k < half; k += 3) {
+        const o = (first + k)*TONES, p = o + TONES, q = p + TONES;
+        const c0 = ampR$1[q], c1 = ampR$1[q + 1], c2 = ampR$1[q + 2], c3 = ampR$1[q + 3];
+        const c4 = ampR$1[q + 4], c5 = ampR$1[q + 5], c6 = ampR$1[q + 6], c7 = ampR$1[q + 7];
+        const d0 = ampI$1[q], d1 = ampI$1[q + 1], d2 = ampI$1[q + 2], d3 = ampI$1[q + 3];
+        const d4 = ampI$1[q + 4], d5 = ampI$1[q + 5], d6 = ampI$1[q + 6], d7 = ampI$1[q + 7];
+        let m0 = -1, m1 = -1, m2 = -1, m3 = -1, m4 = -1, m5 = -1, m6 = -1, m7 = -1;
+        m.fill(-1);
+        for (let i = 0; i < TONES; i++) {
+          let most = -1;
+          for (let j = 0; j < TONES; j++) {
+            const xr = ampR$1[o + i] + ampR$1[p + j], xi = ampI$1[o + i] + ampI$1[p + j];
+            const v0 = (xr + c0)**2 + (xi + d0)**2, v1 = (xr + c1)**2 + (xi + d1)**2, v2 = (xr + c2)**2 + (xi + d2)**2;
+            const v3 = (xr + c3)**2 + (xi + d3)**2, v4 = (xr + c4)**2 + (xi + d4)**2, v5 = (xr + c5)**2 + (xi + d5)**2;
+            const v6 = (xr + c6)**2 + (xi + d6)**2, v7 = (xr + c7)**2 + (xi + d7)**2;
+            m0 = Math.max(m0, v0); m1 = Math.max(m1, v1); m2 = Math.max(m2, v2); m3 = Math.max(m3, v3);
+            m4 = Math.max(m4, v4); m5 = Math.max(m5, v5); m6 = Math.max(m6, v6); m7 = Math.max(m7, v7);
+            const v = Math.max(Math.max(Math.max(v0, v1), Math.max(v2, v3)), Math.max(Math.max(v4, v5), Math.max(v6, v7)));
+            most = Math.max(most, v);
+            m[TONES + j] = Math.max(m[TONES + j], v);
+          }
+          m[i] = most;
+        }
+        m[2*TONES] = m0; m[2*TONES + 1] = m1; m[2*TONES + 2] = m2; m[2*TONES + 3] = m3;
+        m[2*TONES + 4] = m4; m[2*TONES + 5] = m5; m[2*TONES + 6] = m6; m[2*TONES + 7] = m7;
+        for (let n = 0; n < 3; n++) bitMetrics(m, n*TONES, llr[2], null, bit + SYMBOL_BITS*(k + n));
+      }
+    }
+    for (const set of llr) normalize(set);
+  }
+
+  // ---- a-priori information ------------------------------------------------------------
+
+  /** What is known about messages from the state of the contact: for each AP type the known
+   * bits as {bits, known}. */
+  function aprioriMessages({myCall, hisCall, qsoState}) {
+    const calls = new Callsigns(), types = [], all = MSG_BITS;
+    const put = (type, message, known) => types.push({type, bits: pack(message, calls),
+      known: Uint8Array.from({length: LDPC_N}, (_, i) => known(i) ? 1 : 0)});
+    const typeBits = i => i >= I3_BIT && i < all;
+    for (const type of AP_TYPES[qsoState]) {
+      if (type === AP_CQ) { put(type, 'CQ K1ABC FN42', i => i < AP_CALL_BITS || typeBits(i)); continue; }
+      if (!myCall) continue;
+      // as they are sent: a callsign that does not fit the standard form is hashed
+      const mine = isStandardCall(myCall) ? myCall : `<${myCall}>`, message = end => `${mine} ${hisCall || AP_DUMMY_CALL} ${end}`;
+      if (messageType(pack(message('RRR'), calls)).i3 !== I3_STANDARD) continue;
+      if (type === AP_MYCALL) put(type, message('RRR'), i => i < AP_CALL_BITS || typeBits(i));
+      else if (!hisCall || !baseCall(hisCall)) continue;
+      else if (type === AP_BOTH_CALLS) put(type, message('RRR'), i => i < 2*AP_CALL_BITS || typeBits(i));
+      else put(type, message({[AP_RRR]: 'RRR', [AP_73]: '73', [AP_RR73]: 'RR73'}[type]), i => i < all);
+    }
+    return types;
+  }
+
+  const withKnown = new Float64Array(LDPC_N);
+  /** the soft bits with the known ones made certain */
+  function insertKnown({bits, known}) {
+    let most = 0;
+    for (let i = 0; i < LDPC_N; i++) most = Math.max(most, Math.abs(llr[0][i]));
+    for (let i = 0; i < LDPC_N; i++) withKnown[i] = known[i] ? AP_LLR_GAIN*most*(bits[i] ? 1 : -1) : llr[0][i];
+    return withKnown;
+  }
+
+  // ---- error correction ----------------------------------------------------------------
+
+  const word = new Uint8Array(LDPC_N), sums = [new Float64Array(LDPC_N), new Float64Array(LDPC_N)];
+
+  /** Finds the codeword for a set of soft bits and writes it to word. Returns the number of
+   * errors corrected and their weight, or null. */
+  function correct(set, known, depth) {
+    const tries = depth === DEPTH_DEEP ? OSD_TRIES_DEEP : 0;
+    let errors = 0;
+    if (beliefPropagation(set, known, sums.slice(0, tries), word)) {
+      for (let i = 0; i < LDPC_N; i++) if (word[i] ? set[i] < 0 : set[i] > 0) errors++;
+    } else {
+      const sets = depth === DEPTH_FAST ? [] : tries ? sums : [set];
+      for (const s of sets) if ((errors = orderedStatistics(s, known, word)) > 0) break;
+      if (errors <= 0) return null;
+    }
+    let distance = 0;
+    for (let i = 0; i < LDPC_N; i++) if ((set[i] >= 0 ? 1 : 0) !== word[i]) distance += Math.abs(set[i]);
+    return errors > MAX_HARD_ERRORS || !word.includes(1) ? null : {errors, distance};
+  }
+
+  /** Signal-to-noise ratio in dB. noise: power of the noise in a bin of the sync search */
+  function snrOf(tones, noise) {
+    let signal = 0;
+    for (let k = 0; k < SYMBOLS; k++) signal += tonePower[k*TONES + tones[k]];
+    const ratio = signal/noise/SNR_NOISE_SCALE - 1;
+    return 10*Math.log10(ratio > SNR_RATIO_MIN ? ratio : SNR_RATIO_FLOOR) - SNR_BANDWIDTH_DB;
+  }
+
+  /** Decodes one candidate.
+   *   spectrum: of the recording, {re, im}
+   *   freq, time: of the candidate; noise: see snrOf
+   *   context: {depth, calls, apriori, qsoFreq}, apriori from aprioriMessages() or null
+   * Returns {bits, tones, freq, time, snr, errors, distance, ap}, or {failed}, where failed is
+   * FAILED_SYNC, FAILED or 0 (may succeed if tried again). */
+  function decodeCandidate(spectrum, freq, time, noise, {depth, calls, apriori, qsoFreq}) {
+    downsample(spectrum, freq);
+    const nominal = Math.round((time + NOMINAL_START)*DOWN_RATE);
+    let start = bestStart(nominal - TIME_SEARCH, nominal + TIME_SEARCH, 0);
+    const offset = bestOffset(start);
+    if (offset) {
+      freq += offset*FREQ_STEP;
+      downsample(spectrum, freq);
+    }
+    start = bestStart(start - TIME_REFINE, start + TIME_REFINE, -1);
+    time = Math.fround((start - 1)*Math.fround(1/DOWN_RATE));          // see subtractSignal
+
+    const good = syncSymbols(start);
+    if (good <= SYNC_REJECT) return {failed: FAILED_SYNC};
+    softBits(start);
+    for (let pass = 0; pass < LLR_SETS + (apriori?.length ?? 0); pass++) {
+      const extra = pass < LLR_SETS ? null : apriori[pass - LLR_SETS];
+      if (extra && extra.type >= AP_BOTH_CALLS && Math.abs(freq - qsoFreq) > AP_WIDTH) continue;
+      const found = correct(extra ? insertKnown(extra) : llr[pass], extra && extra.known, depth);
+      if (!found) continue;
+      const bits = word.slice(0, MSG_BITS);
+      if (unpack(bits, calls, {learn: false}) === null) continue;
+      const tones = tonesOf(bits), snr = snrOf(tones, noise);
+      if (good <= SYNC_WEAK && snr < SNR_MIN) return {failed: 0};      // too weak to be believed
+      return {bits, tones, freq, time, snr: Math.max(snr, SNR_MIN), ...found, ap: extra ? extra.type : 0};
+    }
+    return {failed: apriori ? 0 : FAILED};
+  }
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // band.js -- the spectrum of the whole recording, 1/16 Hz per bin, and what changes in it
+  // from pass to pass.
+  //
+  // Between passes only the signals just decoded are subtracted. Most candidates are far from
+  // them in frequency, so the next pass would demodulate the same data and fail in the same
+  // way. A candidate that failed is skipped if the changes since then, within the band it is
+  // demodulated from, add up to less than 1e-8 of the energy of that band.
+
+  const HALF$1 = BAND_FFT/2;
+
+  class Band {
+    #fft = new FFT(HALF$1);
+    #turnR = new Float64Array(BAND_MAX_BIN); #turnI = new Float64Array(BAND_MAX_BIN);
+    #energy; #changes; #failures;
+    #low = 0; #high = 0;                     // bins
+
+    constructor() {
+      this.spectrum = {re: new Float64Array(BAND_MAX_BIN), im: new Float64Array(BAND_MAX_BIN)};
+      this.previous = {re: new Float64Array(BAND_MAX_BIN), im: new Float64Array(BAND_MAX_BIN)};
+      for (let k = 0; k < BAND_MAX_BIN; k++) {
+        this.#turnR[k] = Math.cos(TWO_PI$1*k/BAND_FFT);
+        this.#turnI[k] = -Math.sin(TWO_PI$1*k/BAND_FFT);
+      }
+      this.reset();
+    }
+
+    /** forgets the earlier passes */
+    reset() {
+      this.#changes = [];                    // for each pass: running sum over blocks of the energy of the change
+      this.#failures = new Map();
+    }
+
+    /** number of passes since the last reset */
+    get passes() { return this.#changes.length; }
+
+    /** the spectrum of audio[at ...] between two frequencies in Hz, for a new pass */
+    update(audio, at, lowHz, highHz) {
+      const align = bin => Math.ceil(bin/BAND_ALIGN)*BAND_ALIGN, perHz = BAND_FFT/SAMPLE_RATE;
+      const low = Math.max(align((lowHz - BAND_MARGIN_LOW)*perHz - BAND_ALIGN + 1), BAND_ALIGN);
+      const high = Math.min(align((highHz + BAND_MARGIN_HIGH)*perHz), BAND_MAX_BIN);
+      if (low !== this.#low || high !== this.#high) this.reset();
+      this.#low = low;
+      this.#high = high;
+
+      const fft = this.#fft, turnR = this.#turnR, turnI = this.#turnI, now = this.previous, old = this.spectrum;
+      for (let i = 0, j = at; j < at + SLOT_SAMPLES; i++, j += 2) { fft.inR[i] = audio[j]; fft.inI[i] = audio[j + 1]; }
+      fft.run(SLOT_SAMPLES/2);
+      const zr = fft.outR, zi = fft.outI, re = now.re, im = now.im, oldRe = old.re, oldIm = old.im;
+      const energy = new Float64Array(BAND_BLOCKS + 1), change = new Float64Array(BAND_BLOCKS + 1);
+      let e = 0, d = 0;
+      for (let k = low; k < high; k++) {     // as in PowerSpectrum
+        const ar = zr[k], ai = zi[k], br = zr[HALF$1 - k], bi = zi[HALF$1 - k];
+        const er = ar + br, ei = ai - bi, dr = ai + bi, di = br - ar, c = turnR[k], s = turnI[k];
+        const x = 0.5*(er + c*dr - s*di), y = 0.5*(ei + c*di + s*dr), p = x - oldRe[k], q = y - oldIm[k];
+        re[k] = x; im[k] = y;
+        e += x*x + y*y;
+        d += p*p + q*q;
+        if (k % BAND_BLOCK === BAND_BLOCK - 1) { const b = (k + 1)/BAND_BLOCK; energy[b] = e; change[b] = d; }
+      }
+      energy.fill(e, high/BAND_BLOCK);
+      change.fill(d, high/BAND_BLOCK);
+      this.spectrum = now;
+      this.previous = old;
+      this.#energy = energy;
+      this.#changes.push(change);
+    }
+
+    /** remembers that a candidate failed in the current pass; how: FAILED_SYNC or FAILED */
+    recordFailure({freq, time}, depth, how) {
+      const key = `${freq} ${time}`, list = this.#failures.get(key) ?? [];
+      list.push({pass: this.passes - 1, depth, how});
+      this.#failures.set(key, list);
+    }
+
+    /** has the candidate failed before, and has its band not changed since? */
+    wouldFail({freq, time}, depth) {
+      const low = Math.max(Math.trunc(freq - FREQ_SEARCH - BAND_BELOW*BAUD) - 1, 0);
+      const high = Math.min(Math.trunc(freq + FREQ_SEARCH + BAND_ABOVE*BAUD) + 2, BAND_BLOCKS);
+      return (this.#failures.get(`${freq} ${time}`) ?? []).some(failure => {
+        if (failure.how !== FAILED_SYNC && failure.depth !== depth) return false;
+        let moved = 0;                       // amplitudes add up at worst
+        for (const change of this.#changes.slice(failure.pass + 1)) moved += Math.sqrt(change[high] - change[low]);
+        return moved*moved <= REUSE_CHANGE*(this.#energy[high] - this.#energy[low]);
+      });
+    }
+  }
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // baseline.js -- the noise level at each frequency: a smooth curve through the quietest
+  // bins of the spectrum.
+
+  /** The curve of BASE_TERMS terms that lies closest to the points (x[i], y[i]) by least
+   * squares, at first, first + 1, ... (count values).
+   *
+   * It is a sum of polynomials p0, p1, ... that are orthogonal over the points: the sum of
+   * pj*pk is 0 for j != k. So the share of each one is found by itself, and no system of
+   * equations has to be solved. Each polynomial follows from the two before it:
+   *
+   *     p0 = 1      p(j+1) = (x - centre)*pj - ratio*p(j-1)
+   *
+   *     centre = sum(x*pj*pj)/sum(pj*pj)      ratio = sum(pj*pj)/sum(p(j-1)*p(j-1))
+   *
+   * x is scaled to about -1 ... 1. If the points allow fewer terms, the curve has fewer. */
+  function fitCurve(x, y, first, count) {
+    const n = x.length, scale = 2/Math.max(count, 2), curve = new Float64Array(count), rest = Float64Array.from(y);
+    let p = new Float64Array(n).fill(1), pBefore = new Float64Array(n);
+    let c = new Float64Array(count).fill(1), cBefore = new Float64Array(count);
+    let powerBefore = 1;
+    for (let term = 0; term < BASE_TERMS && term < n; term++) {
+      let power = 0, moment = 0, match = 0;
+      for (let i = 0; i < n; i++) {
+        const square = p[i]*p[i];
+        power += square;
+        moment += square*x[i]*scale;
+        match += p[i]*rest[i];
+      }
+      if (power <= n*FIT_MIN_POWER) break;   // pj is 0 at every point
+      const share = match/power, centre = moment/power, ratio = term ? power/powerBefore : 0;
+      for (let i = 0; i < n; i++) {
+        rest[i] -= share*p[i];
+        pBefore[i] = (x[i]*scale - centre)*p[i] - ratio*pBefore[i];
+      }
+      for (let i = 0; i < count; i++) {
+        curve[i] += share*c[i];
+        cBefore[i] = ((first + i)*scale - centre)*c[i] - ratio*cBefore[i];
+      }
+      [p, pBefore] = [pBefore, p];
+      [c, cBefore] = [cBefore, c];
+      powerBefore = power;
+    }
+    return curve;
+  }
+
+  /** the value at a percentile; values: a typed array, which is not changed */
+  function percentile(values, percent) {
+    if (!values.length) return 0;
+    const rank = Math.round(values.length*percent/100);
+    return values.slice().sort()[Math.min(Math.max(rank, 1), values.length) - 1];
+  }
+
+  /** noise level in dB of the bins low ... high of a power spectrum; power[0] is bin 1 */
+  function noiseBaseline(power, low, high) {
+    const db = new Float32Array(high - low + 1);
+    for (let i = 0; i < db.length; i++) db[i] = 10*Math.log10(power[low + i - 1]);
+    const length = Math.floor(db.length/BASE_SEGMENTS), x = [], y = [];
+    for (let s = 0; s < BASE_SEGMENTS; s++) {
+      const segment = db.subarray(s*length, (s + 1)*length), level = percentile(segment, BASE_PERCENTILE);
+      for (let i = 0; i < length && x.length < BASE_POINTS; i++) {
+        if (segment[i] <= level) {
+          x.push(s*length + i);
+          y.push(segment[i]);
+        }
+      }
+    }
+    const middle = db.length >> 1;
+    const curve = fitCurve(x.map(v => v - middle), y, -middle, db.length);
+    return curve.map(v => v + BASE_RAISE_DB);
+  }
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // search.js -- everything a decoding pass derives from the audio as a whole: the noise
+  // baseline, and the candidates, which are places in time and frequency that match the
+  // Costas arrays of a signal.
+
+  /** Nuttall window */
+  function nuttallWindow(length) {
+    return Float64Array.from({length}, (_, i) => NUTTALL.reduce((sum, a, k) => sum + a*Math.cos(k*TWO_PI$1*i/length), 0));
+  }
+
+  const LAGS = 2*SYNC_LAG_MAX + 1;
+  const TOP_TONE = 2*(COSTAS_LEN$1 - 1);       // highest tone of a Costas array, in bins
+  const ARRAY_STEP = SYMBOL_STEPS*COSTAS_STEP$1;            // spectra from one Costas array to the next
+  // Spectra are kept by bin, one row per bin. The rows have zeros at both ends for lags
+  // that run off the recording.
+  const FIRST$1 = -SYNC_LAG_MAX + SYNC_LAG_START - 1;       // spectrum of the first symbol at the first lag
+  const PAD = 56;                            // at least -FIRST
+  const ROW = PAD + SYNC_SPECTRA + 20;
+  const TONE_SPAN = SYMBOL_STEPS*COSTAS_LEN$1;
+
+  class Search {
+    #spectrum = new PowerSpectrum(SPEC_FFT$1);
+    #window = nuttallWindow(SPEC_FFT$1);
+    #rows = new Float32Array((SPEC_BINS$1 + TOP_TONE + 1)*ROW);
+    #line = new Float32Array(SPEC_BINS$1);
+    #tones = new Float64Array(ROW + TONE_SPAN);
+    #pairs = new Float64Array(ROW + TONE_SPAN);
+
+    constructor() {
+      const sum = this.#window.reduce((a, b) => a + b, 0);
+      for (let i = 0; i < SPEC_FFT$1; i++) this.#window[i] *= 2*SYMBOL_SAMPLES/WINDOW_SCALE/sum;
+    }
+
+    /** noise level in dB of the bins low ... high; audio starts at audio[at] */
+    baseline(audio, at, low, high) {
+      const sum = new Float64Array(SPEC_BINS$1), line = this.#line;
+      for (let j = 0; j < BASE_SPECTRA; j++) {
+        this.#spectrum.run(audio, at + j*SPEC_BINS$1, SPEC_FFT$1, this.#window, line, 0, SPEC_BINS$1, 1);
+        for (let i = 0; i < SPEC_BINS$1; i++) sum[i] += line[i];
+      }
+      return noiseBaseline(sum, low, high);
+    }
+
+    /** spectra of the bins from low on, at steps of 1/4 symbol */
+    #spectra(audio, at, low, count) {
+      const rows = this.#rows, line = this.#line, last = Math.min(low + count - 1, SPEC_BINS$1);
+      if (low + count - 1 > last) rows.fill(0, (last - low + 1)*ROW, count*ROW);
+      for (let m = 0; m < SYNC_SPECTRA; m++) {
+        this.#spectrum.run(audio, at + m*SPEC_STEP$1, SYMBOL_SAMPLES, null, line, 0, last, SPEC_SCALE);
+        for (let i = low - 1, o = PAD + m; i < last; i++, o += ROW) rows[o] = line[i];
+      }
+    }
+
+    /** For each bin the best match with the Costas arrays, near the nominal time and
+     * anywhere, and its lag. The match is the power of the 21 sync tones relative to the
+     * mean of the other tones; the first array may be missing. */
+    #match(audio, at, low, count) {
+      this.#spectra(audio, at, low, count + TOP_TONE);
+      const s = this.#rows, tones = this.#tones, pairs = this.#pairs, others = COSTAS_LEN$1 - 1;
+      const near = new Float64Array(count), any = new Float64Array(count), nearLag = new Int32Array(count), anyLag = new Int32Array(count);
+      // where the 7 tones are, relative to the first bin and spectrum
+      const [o0, o1, o2, o3, o4, o5, o6] = COSTAS$1.map((tone, n) => 2*tone*ROW + SYMBOL_STEPS*n);
+      const n2 = 2*SYMBOL_STEPS, n4 = 4*SYMBOL_STEPS, n6 = 6*SYMBOL_STEPS;        // 2, 4 and 6 symbols
+      const r1 = 2*ROW, r2 = 4*ROW, r3 = 6*ROW, r4 = 8*ROW, r5 = 10*ROW, r6 = 12*ROW;
+      for (let i = 0; i < count; i++) {
+        const row = i*ROW;
+        for (let m = 0; m < ROW; m++) {      // the 7 tones together, and two symbols of them
+          const a = row + m;
+          tones[m] = s[a] + s[a + r1] + s[a + r2] + s[a + r3] + s[a + r4] + s[a + r5] + s[a + r6];
+        }
+        for (let m = 0; m < ROW; m++) pairs[m] = tones[m] + tones[m + SYMBOL_STEPS];
+        let best = 0, bestLag = 0, best2 = 0, bestLag2 = 0;
+        for (let j = 0; j < LAGS; j++) {
+          const a = PAD + FIRST$1 + j, b = a + ARRAY_STEP, c = b + ARRAY_STEP, p = row + a, q = row + b, r = row + c;
+          const first = s[p + o0] + s[p + o1] + s[p + o2] + s[p + o3] + s[p + o4] + s[p + o5] + s[p + o6];
+          const rest = s[q + o0] + s[q + o1] + s[q + o2] + s[q + o3] + s[q + o4] + s[q + o5] + s[q + o6]
+            + s[r + o0] + s[r + o1] + s[r + o2] + s[r + o3] + s[r + o4] + s[r + o5] + s[r + o6];
+          const allFirst = pairs[a] + pairs[a + n2] + pairs[a + n4] + tones[a + n6];
+          const allRest = pairs[b] + pairs[b + n2] + pairs[b + n4] + tones[b + n6]
+            + pairs[c] + pairs[c + n2] + pairs[c + n4] + tones[c + n6];
+          const all3 = first + rest, three = all3*others/(allFirst + allRest - all3), two = rest*others/(allRest - rest);
+          const v = three > two ? three : two, lag = j - SYNC_LAG_MAX;
+          if (j === 0 || v > best2) { best2 = v; bestLag2 = lag; }
+          if (lag === -SYNC_LAG_NEAR || (lag > -SYNC_LAG_NEAR && lag <= SYNC_LAG_NEAR && v > best)) { best = v; bestLag = lag; }
+        }
+        near[i] = best; nearLag[i] = bestLag; any[i] = best2; anyLag[i] = bestLag2;
+      }
+      return {near, nearLag, any, anyLag};
+    }
+
+    /** The candidates {freq, time, sync} between two bins, the most promising first, and the
+     * match of each bin. qso: this frequency is tried first. */
+    candidates(audio, at, low, high, threshold, qso) {
+      const count = high - low + 1, rank = Math.round(SYNC_PERCENTILE*count);
+      const {near, nearLag, any, anyLag} = this.#match(audio, at, low, count);
+      const level = near.slice().sort()[rank - 1], level2 = any.slice().sort()[rank - 1];
+      for (let i = 0; i < count; i++) { near[i] /= level; any[i] /= level2; }
+
+      // strongest bins first: the best lag near the nominal time, and the best anywhere if
+      // that is another one. Times are in single precision, because neighbours in time are
+      // exactly DUP_TIME apart: this way the same ones are dropped as in the C version.
+      const found = [], step = Math.fround(SPEC_STEP$1/SAMPLE_RATE);
+      const key = Float64Array.from(near, v => Number.isNaN(v) ? Infinity : v);
+      const order = Array.from(key.keys()).sort((a, b) => key[a] - key[b] || a - b).reverse();
+      const take = (i, sync, lag) => {
+        if (sync >= threshold && found.length < MAX_PRE_CANDIDATES) found.push({freq: (low + i)*SPEC_DF$1, time: Math.fround((lag - 0.5)*step), sync});
+      };
+      for (const i of order.slice(0, MAX_PRE_CANDIDATES)) {
+        take(i, near[i], nearLag[i]);
+        if (anyLag[i] !== nearLag[i]) take(i, any[i], anyLag[i]);
+      }
+      // of two that are close to each other keep the stronger
+      for (let i = 1; i < found.length; i++) {
+        const a = found[i];
+        for (let j = 0; j < i; j++) {
+          const b = found[j];
+          if (Math.abs(a.freq - b.freq) >= DUP_FREQ || Math.fround(Math.abs(a.time - b.time)) >= Math.fround(DUP_TIME)) continue;
+          if (a.sync >= b.sync) b.sync = 0;
+          else a.sync = 0;
+        }
+      }
+      const isNear = c => Math.abs(c.freq - qso) <= QSO_NEAR, left = found.filter(c => c.sync >= threshold);
+      const rest = left.filter(c => !isNear(c)).map((c, i) => [c, i]).sort(([a, i], [b, j]) => b.sync - a.sync || j - i).map(([c]) => c);
+      return {candidates: [...left.filter(isNear), ...rest].slice(0, MAX_CANDIDATES), match: near};
+    }
+  }
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // subtract.js -- remove a decoded signal from the audio.
+  //
+  // The message gives the transmitted waveform, so the signal is c(t) a(t), with c the known
+  // unit phasor and a the unknown amplitude and phase, which only change slowly. a is
+  // estimated by low-pass filtering x(t) c*(t) with a cos^2 window of 4001 samples, and
+  // 2 Re(a c) is subtracted.
+  //
+  // The filter passes a few Hz, so its output is computed at every 16th sample, with straight
+  // lines between. With cos^2(pi j/N) = 1/2 + 1/2 cos(2 pi j/N) it is a combination of three
+  // window sums (of y, y cos and y sin, y = x c*), and each comes from sums over blocks of 16
+  // samples as the difference of two running totals.
+
+  /** error function */
+  function erf(x) {
+    const z = Math.abs(x);
+    let result;
+    if (z < 2.5) {                           // power series
+      let term = z, sum = z;
+      for (let n = 1; Math.abs(term) > 1e-17*sum; n++) {
+        term *= -z*z/n;
+        sum += term/(2*n + 1);
+      }
+      result = 2/Math.sqrt(Math.PI)*sum;
+    } else {                                 // continued fraction
+      let f = 0;
+      for (let n = 60; n > 0; n--) f = n/2/(z + f);
+      result = 1 - Math.exp(-z*z)/((z + f)*Math.sqrt(Math.PI));
+    }
+    return x < 0 ? -result : result;
+  }
+  /** GFSK pulse shape, t in symbols from its middle */
+  function gfskPulse(t) {
+    const c = Math.PI*Math.sqrt(2/Math.LN2)*GFSK_BT;
+    return 0.5*(erf(c*(t + 0.5)) - erf(c*(t - 0.5)));
+  }
+
+  // ---- the phasor of the transmission ----------------------------------------------------
+  //
+  // The phase of a symbol with tone n, after tone l and before tone r, is
+  //     carrier + n*2 pi u/1920 + (l - n)*before(u) + (r - n)*after(u),   u = 0 ... 1919
+  // before and after are integrals of the pulses of the two neighbours. They change only near
+  // the ends of the symbol, so in between the phasor just rotates.
+
+  const STEP = TWO_PI$1/SYMBOL_SAMPLES;
+  const before = new Float64Array(SYMBOL_SAMPLES + 1), after = new Float64Array(SYMBOL_SAMPLES + 1);
+  for (let u = 0; u < SYMBOL_SAMPLES; u++) {
+    before[u + 1] = before[u] + STEP*gfskPulse((u + 1)/SYMBOL_SAMPLES + 0.5);
+    after[u + 1] = after[u] + STEP*gfskPulse((u + 1)/SYMBOL_SAMPLES - 1.5);
+  }
+  const BEFORE_END = before[SYMBOL_SAMPLES], AFTER_END = after[SYMBOL_SAMPLES];
+  let edge = 0;                              // samples at each end where they change
+  while (BEFORE_END - before[edge] > PULSE_FLAT || after[SYMBOL_SAMPLES - edge] > PULSE_FLAT) edge += PHASE_BLOCK;
+
+  const DIFFS = 2*TONES$1 - 1;                 // differences of two tones: -7 ... 7
+  const headR = new Float64Array(DIFFS*edge), headI = new Float64Array(DIFFS*edge);
+  const tailR = new Float64Array(DIFFS*edge), tailI = new Float64Array(DIFFS*edge);
+  for (let d = 0; d < DIFFS; d++) {
+    const diff = d - TONES$1 + 1;
+    for (let u = 0; u < edge; u++) {
+      const a = diff*(before[u] - BEFORE_END), b = diff*after[SYMBOL_SAMPLES - edge + u];
+      headR[d*edge + u] = Math.cos(a); headI[d*edge + u] = Math.sin(a);
+      tailR[d*edge + u] = Math.cos(b); tailI[d*edge + u] = Math.sin(b);
+    }
+  }
+  const RAMP = SYMBOL_SAMPLES/RAMP_FRACTION;
+  const ramp = Float64Array.from({length: RAMP}, (_, i) => (1 - Math.cos(TWO_PI$1*i/(2*RAMP)))/2);
+
+  const phasorR = new Float32Array(SIGNAL_SAMPLES), phasorI = new Float32Array(SIGNAL_SAMPLES);
+  const turnR = new Float64Array(PHASE_BLOCK), turnI = new Float64Array(PHASE_BLOCK);
+
+  function rotate(at, length, tableR, tableI, from) {
+    for (let i = at, k = from; k < from + length; i++, k++) {
+      const r = phasorR[i], q = phasorI[i], c = tableR[k], s = tableI[k];
+      phasorR[i] = r*c - q*s;
+      phasorI[i] = r*s + q*c;
+    }
+  }
+  /** fills phasorR and phasorI for a transmission */
+  function makePhasor(tones, freq) {
+    let phase = 0;
+    for (let n = 0; n < SYMBOLS$1; n++) {
+      const tone = tones[n], left = tones[Math.max(n - 1, 0)] - tone, right = tones[Math.min(n + 1, SYMBOLS$1 - 1)] - tone;
+      const speed = TWO_PI$1*freq/SAMPLE_RATE + tone*STEP, at = n*SYMBOL_SAMPLES;
+      // the constant phase after the first edge is put in from the start
+      let r = Math.cos(phase + left*BEFORE_END), q = Math.sin(phase + left*BEFORE_END);
+      const jumpR = Math.cos(speed*PHASE_BLOCK), jumpI = Math.sin(speed*PHASE_BLOCK);
+      for (let t = 0; t < PHASE_BLOCK; t++) { turnR[t] = Math.cos(speed*t); turnI[t] = Math.sin(speed*t); }
+      for (let b = at; b < at + SYMBOL_SAMPLES; b += PHASE_BLOCK) {
+        for (let t = 0; t < PHASE_BLOCK; t++) {
+          phasorR[b + t] = r*turnR[t] - q*turnI[t];
+          phasorI[b + t] = r*turnI[t] + q*turnR[t];
+        }
+        const t = r*jumpR - q*jumpI;
+        q = r*jumpI + q*jumpR;
+        r = t;
+      }
+      if (left) rotate(at, edge, headR, headI, (left + TONES$1 - 1)*edge);
+      if (right) rotate(at + SYMBOL_SAMPLES - edge, edge, tailR, tailI, (right + TONES$1 - 1)*edge);
+      phase = (phase + speed*SYMBOL_SAMPLES + left*BEFORE_END + right*AFTER_END) % TWO_PI$1;
+    }
+    for (let i = 0, j = SIGNAL_SAMPLES - RAMP; i < RAMP; i++, j++) {
+      phasorR[i] *= ramp[i]; phasorI[i] *= ramp[i];
+      phasorR[j] *= 1 - ramp[i]; phasorI[j] *= 1 - ramp[i];
+    }
+  }
+
+  // ---- the filter --------------------------------------------------------------------------
+
+  const HALF = FILTER_BLOCKS/2;
+  const blockC = Float64Array.from({length: SUB_BLOCK}, (_, i) => Math.cos(TWO_PI$1*i/FILTER_LEN));
+  const blockS = Float64Array.from({length: SUB_BLOCK}, (_, i) => Math.sin(TWO_PI$1*i/FILTER_LEN));
+  const turnC = Float64Array.from({length: FILTER_BLOCKS}, (_, i) => Math.cos(TWO_PI$1*i/FILTER_BLOCKS));
+  const turnS = Float64Array.from({length: FILTER_BLOCKS}, (_, i) => Math.sin(TWO_PI$1*i/FILTER_BLOCKS));
+  const lineAt = Float64Array.from({length: SUB_BLOCK}, (_, i) => i/SUB_BLOCK);
+
+  const filterWindow = j => Math.cos(Math.PI*j/FILTER_LEN)**2;
+  const filterSum = FILTER_LEN/2;            // of the window over -N/2 ... N/2
+  /** gain at the q-th block edge from an end, where part of the window hangs over it */
+  const endGain = (q, last) => {
+    let over = 0;
+    for (let j = q*SUB_BLOCK - last; j <= FILTER_LEN/2; j++) over += filterWindow(j);
+    return 1/(1 - over/filterSum);
+  };
+  const startGain = Float64Array.from({length: HALF + 1}, (_, q) => endGain(q, 0));
+  const stopGain = Float64Array.from({length: HALF + 1}, (_, q) => endGain(q, 1));
+
+  const SUMS = 6;                            // sums of y, y cos and y sin, real and imaginary parts
+  const totals = new Float64Array(SUMS*(SUB_BLOCKS + 1));
+  const ampR = new Float64Array(SUB_BLOCKS + 1), ampI = new Float64Array(SUB_BLOCKS + 1);
+
+  /** the amplitude of the signal at the block edges, if it starts at audio[at] */
+  function amplitude(audio, at) {
+    for (let b = 0, o = 0; b < SUB_BLOCKS; b++, o += SUMS) {
+      let yr = 0, yi = 0, cr = 0, ci = 0, sr = 0, si = 0;
+      for (let t = 0, i = b*SUB_BLOCK; t < SUB_BLOCK; t++, i++) {
+        const x = audio[at + i], r = x*phasorR[i], q = -x*phasorI[i], c = blockC[t], s = blockS[t];
+        yr += r; yi += q; cr += r*c; ci += q*c; sr += r*s; si += q*s;
+      }
+      const c = turnC[b % FILTER_BLOCKS], s = turnS[b % FILTER_BLOCKS];
+      totals[o + 6] = totals[o] + yr; totals[o + 7] = totals[o + 1] + yi;
+      totals[o + 8] = totals[o + 2] + c*cr - s*sr; totals[o + 9] = totals[o + 3] + c*ci - s*si;
+      totals[o + 10] = totals[o + 4] + c*sr + s*cr; totals[o + 11] = totals[o + 5] + c*si + s*ci;
+    }
+    for (let q = 0; q <= SUB_BLOCKS; q++) {  // the window covers the blocks q - HALF ... q + HALF - 1
+      const a = SUMS*Math.max(q - HALF, 0), b = SUMS*Math.min(q + HALF, SUB_BLOCKS), c = turnC[q % FILTER_BLOCKS], s = turnS[q % FILTER_BLOCKS];
+      let gain = 0.5/filterSum;
+      if (q <= HALF) gain *= startGain[q];
+      if (SUB_BLOCKS - q <= HALF) gain *= stopGain[SUB_BLOCKS - q];
+      ampR[q] = gain*(totals[b] - totals[a] + c*(totals[b + 2] - totals[a + 2]) + s*(totals[b + 4] - totals[a + 4]));
+      ampI[q] = gain*(totals[b + 1] - totals[a + 1] + c*(totals[b + 3] - totals[a + 3]) + s*(totals[b + 5] - totals[a + 5]));
+    }
+  }
+
+  /** out[to + i] = audio[at + i] without the signal. Samples from first to last (not
+   * included) of audio are in the recording; the others stay as they are. */
+  function removeFrom(audio, at, out, to, first, last) {
+    for (let b = 0; b < SUB_BLOCKS; b++) {
+      const r0 = ampR[b], q0 = ampI[b], dr = ampR[b + 1] - r0, dq = ampI[b + 1] - q0, start = b*SUB_BLOCK;
+      const from = Math.max(start, first - at), end = Math.min(start + SUB_BLOCK, last - at);
+      for (let i = from; i < end; i++) {
+        const f = lineAt[i - start];
+        out[to + i] = audio[at + i] - 2*((r0 + dr*f)*phasorR[i] - (q0 + dq*f)*phasorI[i]);
+      }
+    }
+  }
+
+  // ---- the start time ------------------------------------------------------------------------
+
+  const trialFft = {};
+  const rest = new Float32Array(SLOT_SAMPLES + 2);
+
+  /** Power that is left in the band of the signal if it is removed at audio[at].
+   *
+   * With fix, that is the power of the whole signal, as in WSJT-X. By default it is what the
+   * original express8 measured: an FFT over the first 7.5 s only, read at twice the frequency
+   * of the signal, and raw samples past the end of the FFT. */
+  function powerLeft(audio, at, first, last, freq, fix) {
+    const half = fix ? TRIAL_FFT_FIX : TRIAL_FFT, fft = trialFft[half] ??= new FFT(half);
+    amplitude(audio, at);
+    rest.fill(0);
+    removeFrom(audio, at, rest, 0, first, last);
+    for (let i = 0; i < half; i++) { fft.inR[i] = rest[2*i]; fft.inI[i] = rest[2*i + 1]; }
+    fft.run();
+    const zr = fft.outR, zi = fft.outI, df = Math.fround(SAMPLE_RATE/SLOT_SAMPLES);
+    const low = Math.floor((freq - BAND_BELOW*BAUD)/df), high = Math.floor((freq + BAND_ABOVE*BAUD)/df);
+    let sum = 0;
+    for (let i = low; i <= high; i++) {
+      let re, im;
+      if (i > half) { re = rest[2*i]; im = rest[2*i + 1]; }
+      else {
+        const a = i % half, b = (half - a) % half, c = Math.cos(Math.PI*i/half), s = -Math.sin(Math.PI*i/half);
+        const dr = zi[a] + zi[b], di = zr[b] - zr[a];
+        re = 0.5*(zr[a] + zr[b] + c*dr - s*di);
+        im = 0.5*(zi[a] - zi[b] + c*di + s*dr);
+      }
+      sum += re*re + im*im;
+    }
+    return sum;
+  }
+
+  /** Removes a signal from audio[first ... last - 1].
+   *   tones, freq, time: of the signal, time from the start of the recording
+   *   refine: first find the start time that leaves the least power; fix: see powerLeft */
+  function subtractSignal(audio, first, last, {tones, freq, time}, refine = false, fix = false) {
+    // in single precision, so that it is the same sample as in the C version
+    let at = first + Math.trunc(Math.fround(Math.fround(time)*SAMPLE_RATE) + 1) - 1;
+    makePhasor(tones, freq);
+    if (refine) {
+      const [early, now, late] = Array.from({length: TRIALS}, (_, i) => powerLeft(audio, at + (i - 1)*TRIAL_STEP, first, last, freq, fix));
+      const shift = -(late - early)/(2*(late + early - 2*now));           // the lowest point of a parabola
+      if (!(Math.abs(shift) <= 1)) return;
+      at += Math.round(TRIAL_STEP*shift);
+    }
+    amplitude(audio, at);
+    removeFrom(audio, at, audio, at, first, last);
+  }
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // decoder.js -- decode one recording of 15 s.
+  //
+  // At depth 2 and 3 there are three stages, like in WSJT-X while the audio is coming in:
+  // decode; subtract those signals from fresh audio; decode what is left. Each decoding stage
+  // makes up to 3 passes of
+  //     search  ->  decode every candidate  ->  subtract the signals found.
+  // With refineFix the last two stages are repeated. The second round starts again from the
+  // decodes of the first stage, subtracts them with the corrected time refinement, and reports
+  // only messages that the first round did not. The first round is not affected by it, so
+  // nothing it decodes can be lost.
+
+  // A signal can start before the recording or run past its end, so there are zeros around it.
+  const FIRST = 27000, LAST = FIRST + SLOT_SAMPLES, AUDIO = LAST + 10000;
+
+  /** has the end of a signal arrived by the middle stage? */
+  const isEarly = signal => signal.time - NOMINAL_START < EARLY_MAX_DT;
+
+  /** samples as numbers of the size of 16-bit samples, at most 15 s */
+  function toAudio(samples) {
+    const audio = new Float32Array(AUDIO), scale = samples instanceof Int16Array ? 1 : SAMPLE_MAX;
+    const count = Math.min(samples.length, SLOT_SAMPLES);
+    for (let i = 0; i < count; i++) audio[FIRST + i] = samples[i]*scale;
+    return audio;
+  }
+
+  function checked(options) {
+    const {depth = DEPTH_NORMAL, low = BAND_LOW, high = BAND_HIGH, qsoFreq = QSO_FREQ, refineFix = false,
+      apriori = false, myCall = '', hisCall = '', qsoState = 0} = options;
+    if (![DEPTH_FAST, DEPTH_NORMAL, DEPTH_DEEP].includes(depth)) throw new RangeError(`depth must be 1, 2 or 3, not ${depth}`);
+    if (!(low <= high)) throw new RangeError(`the band from ${low} to ${high} Hz is empty`);
+    if (!AP_TYPES[qsoState]) throw new RangeError(`qsoState must be 0 to ${AP_TYPES.length - 1}, not ${qsoState}`);
+    let lowHz = low, highHz = high;          // keep clear of the edges of the filter
+    const width = high - low;
+    if (lowHz < BAND_LOW_LIMIT) { lowHz = BAND_LOW_LIMIT; if (width < BAND_MIN_WIDTH) highHz = lowHz + width; }
+    if (highHz > BAND_HIGH_LIMIT) { highHz = BAND_HIGH_LIMIT; if (width < BAND_MIN_WIDTH) lowHz = highHz - width; }
+    return {depth, low: lowHz, high: highHz, qsoFreq, refineFix, apriori, myCall: myCall.toUpperCase(), hisCall: hisCall.toUpperCase(), qsoState};
+  }
+
+  class Decoder {
+    #search = new Search();
+    #band = new Band();
+    #samples; #options; #apriori;
+    #audio; #second;                         // the audio of the stage, and that of the second stage
+    #signals; #messages; #firstRound;        // what was found so far
+
+    /** calls: a table of callsigns to use instead of a new one */
+    constructor(calls = new Callsigns()) {
+      /** The callsigns heard so far. They stay from one recording to the next. */
+      this.calls = calls;
+      /** How well each frequency of the last recording matched the sync tones in the first
+       * search: {match, low, threshold}, low is the bin of match[0]. */
+      this.sync = null;
+    }
+
+    /** Decodes a recording of 15 s: 12000 samples per second, as an Int16Array or as numbers
+     * from -1 to 1. Returns the messages in the order they were decoded. */
+    decode(samples, options = {}) {
+      this.#samples = samples;
+      this.#options = checked(options);
+      const {depth, refineFix, apriori, myCall, hisCall} = this.#options;
+      for (const call of [myCall, hisCall]) if (call) this.calls.add(call);
+      this.#apriori = apriori ? aprioriMessages(this.#options) : null;
+      this.#messages = [];
+      this.#signals = [];
+      this.sync = null;
+      this.#audio = toAudio(samples);
+      this.#band.reset();
+      if (depth === DEPTH_FAST) this.#passes(PASSES_FAST, SYNCMIN_NORMAL, this.#apriori, 0);
+      else {
+        this.#passes(PASSES_FULL, SYNCMIN_EARLY, null, 0);
+        const early = this.#signals.length;
+        this.#lastStages(early, false);
+        // The second round would do nothing new if no signal of the first stage is refined.
+        const refined = depth === DEPTH_DEEP || this.#signals.slice(0, early).some(s => !isEarly(s));
+        if (refineFix && refined) this.#lastStages(early, true);
+      }
+      const messages = this.#messages;
+      this.#samples = this.#audio = this.#second = this.#signals = null;
+      return messages;
+    }
+
+    /** the middle and the full stage; early: how many signals the first stage found */
+    #lastStages(early, fix) {
+      const {depth} = this.#options, deep = depth === DEPTH_DEEP, signals = this.#signals;
+      if (deep || !fix) {                    // at depth 2 this stage refines nothing, so it is the same in both rounds
+        this.#second = toAudio(this.#samples);
+        for (const s of signals.slice(0, early)) if (isEarly(s)) subtractSignal(this.#second, FIRST, LAST, s, deep, fix);
+      }
+      // continue from there, with the end as received
+      this.#audio = toAudio(this.#samples);
+      this.#audio.set(this.#second.subarray(0, FIRST + MIDDLE_SAMPLES));
+      for (const s of signals.slice(0, early)) if (!isEarly(s)) subtractSignal(this.#audio, FIRST, LAST, s, true, fix);
+      this.#passes(PASSES_FULL, deep ? SYNCMIN_DEEP : SYNCMIN_NORMAL, this.#apriori, early, fix);
+    }
+
+    /** Decodes and subtracts the signals in the audio. before: how many of the signals were
+     * already known at the start of this round. */
+    #passes(count, threshold, apriori, before, secondRound = false) {
+      const {depth, low, high, qsoFreq} = this.#options, band = this.#band, audio = this.#audio, signals = this.#signals;
+      const lowBin = Math.max(Math.round(low/SPEC_DF$1), 1), highBin = Math.round(high/SPEC_DF$1);
+      if (Math.round(SYNC_PERCENTILE*(highBin - lowBin + 1)) < 1) return;
+      // the signals this round knows; those of the first round do not count as found again
+      const mine = new Set(signals.slice(0, before));
+      let foundBefore = 0;
+      for (let pass = 1; pass <= count; pass++) {
+        if (pass > 1 && mine.size === foundBefore) break;    // nothing new was subtracted
+        if (pass > 1) foundBefore = mine.size;
+        const passDepth = pass === 1 && depth === DEPTH_DEEP ? DEPTH_NORMAL : depth;
+        if (band.passes >= MAX_PASSES) band.reset();
+        band.update(audio, FIRST, low, high);
+        const noise = this.#search.baseline(audio, FIRST, lowBin, highBin);
+        const {candidates, match} = this.#search.candidates(audio, FIRST, lowBin, highBin, threshold, qsoFreq);
+        this.sync ??= {match, low: lowBin, threshold};
+
+        // All candidates of a pass see the same audio. Their results are used afterwards.
+        const context = {depth: passDepth, calls: this.calls, apriori, qsoFreq}, results = [];
+        for (const candidate of candidates) {
+          if (band.wouldFail(candidate, passDepth)) continue;
+          const level = noise[Math.round(candidate.freq/SPEC_DF$1) - lowBin];
+          const result = decodeCandidate(band.spectrum, candidate.freq, candidate.time, 10**((level - BASE_REF_DB)/10), context);
+          if (result.failed === undefined) results.push({...result, sync: candidate.sync});
+          else if (result.failed) band.recordFailure(candidate, passDepth, result.failed);
+        }
+        for (const signal of results) {
+          this.#add(signal, mine, secondRound);
+          subtractSignal(audio, FIRST, LAST, signal);
+        }
+      }
+    }
+
+    /** keeps a decoded signal if its message is new */
+    #add(signal, mine, secondRound) {
+      const signals = this.#signals;
+      signal.message = unpack(signal.bits, this.calls, {myCall: this.#options.myCall, hisCall: this.#options.hisCall});
+      // in the second round a <...> may read differently, so compare the message bits (tones) too
+      const known = signals.find(s => s.message === signal.message
+        || (secondRound && s.tones.every((tone, i) => tone === signal.tones[i])));
+      if (known) { mine.add(known); return; }
+      if (signals.length >= MAX_DECODES) return;
+      signals.push(signal);
+      mine.add(signal);
+      this.#messages.push({
+        message: signal.message, snr: Math.round(signal.snr), dt: Math.fround(signal.time - NOMINAL_START), freq: signal.freq,
+        sync: signal.sync, quality: 1 - (signal.errors + signal.distance)/QUAL_SCALE, ap: signal.ap});
+    }
+  }
+
+  /** Decodes one recording, see Decoder. */
+  const decode = (samples, options) => new Decoder().decode(samples, options);
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // encoder.js -- from the text of a message to its audio.
+
+  /** The message cannot be sent exactly as it is. sent: what a receiver would show, or null. */
+  class MessageError extends Error {
+    constructor(message, sent) {
+      super(`cannot encode message\ninput message (${message.length} chars): ${message}\n`
+        + `what FT8 can encode (${sent?.length ?? 0} chars): ${sent ?? ''}`);
+      this.name = 'MessageError';
+      this.sent = sent;
+    }
+  }
+
+  /** The 79 tones, 0 to 7, of a message. Throws a MessageError if FT8 cannot send it. */
+  function messageTones(message) {
+    const calls = new Callsigns(), text = message.trim().replace(/ +/g, ' ').toUpperCase(), bits = pack(text, calls), sent = unpack(bits, calls);
+    if (!text || text.length > MSG_LEN || sent !== text) throw new MessageError(message, sent);
+    return tonesOf(bits);
+  }
+
+  /** The audio of a message, 12.64 s, as numbers from -1 to 1. freq: of the lowest tone in Hz;
+   * rate: samples per second. Throws a MessageError if FT8 cannot send the message. */
+  function encode(message, {freq = BASEBAND_FT8, rate = RATE_LOW} = {}) {
+    const tones = messageTones(message), n = Math.trunc(rate/BAUD);           // samples per symbol
+    const pulse = Float64Array.from({length: PULSE_SYMBOLS*n}, (_, i) => TWO_PI$1/n*gfskPulse((i + 1)/n - PULSE_SYMBOLS/2));
+    const out = new Float32Array(SYMBOLS$1*n), carrier = TWO_PI$1*freq/rate;
+    let phase = 0;
+    for (let s = 0, i = 0; s < SYMBOLS$1; s++) {
+      const left = tones[Math.max(s - 1, 0)], tone = tones[s], right = tones[Math.min(s + 1, SYMBOLS$1 - 1)];
+      for (let u = 0; u < n; u++, i++) {
+        out[i] = Math.sin(phase);
+        phase = (phase + carrier + right*pulse[u] + tone*pulse[n + u] + left*pulse[2*n + u]) % TWO_PI$1;
+      }
+    }
+    const ramp = Math.round(n/RAMP_FRACTION);
+    for (let i = 0; i < ramp; i++) {
+      const c = Math.cos(TWO_PI$1*i/(2*ramp));
+      out[i] *= (1 - c)/2;
+      out[out.length - ramp + i] *= (1 + c)/2;
+    }
+    return out;
+  }
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // wav.js -- read and write 16-bit WAV files.
+
+  const RIFF_LEN = 12, CHUNK_LEN = 8, FMT_LEN = 16, HEADER_LEN = 44, PCM = 1, BITS = 16, BYTES = 2;
+
+  /** The samples and the sample rate of a WAV file with one channel, from a Uint8Array, Buffer
+   * or ArrayBuffer. Throws an Error if it is something else. */
+  function readWav(data) {
+    const bytes = data instanceof ArrayBuffer ? new DataView(data) : new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const length = bytes.byteLength, tag = at => String.fromCharCode(...[0, 1, 2, 3].map(i => bytes.getUint8(at + i)));
+    if (length < RIFF_LEN || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('not a WAV file');
+    let format = null, samples = new Int16Array(0);
+    for (let at = RIFF_LEN; at + CHUNK_LEN <= length;) {
+      const name = tag(at), size = bytes.getUint32(at + 4, true), start = at + CHUNK_LEN;
+      if (name === 'fmt ' && start + FMT_LEN <= length) {
+        format = {channels: bytes.getUint16(start + 2, true), rate: bytes.getUint32(start + 4, true), bits: bytes.getUint16(start + 14, true)};
+      } else if (name === 'data') {
+        const count = Math.floor(Math.min(size, length - start)/BYTES);
+        samples = Int16Array.from({length: count}, (_, i) => bytes.getInt16(start + BYTES*i, true));
+        break;
+      }
+      at = start + size + size % 2;
+    }
+    if (!format) throw new Error('no fmt chunk');
+    if (format.channels !== 1 || format.bits !== BITS) throw new Error('need mono 16-bit PCM');
+    return {rate: format.rate, samples};
+  }
+
+  /** A WAV file as a Uint8Array. channels: arrays of numbers from -1 to 1 */
+  function writeWav(channels, rate) {
+    const count = Math.max(...channels.map(c => c.length)), size = count*channels.length*BYTES;
+    const file = new Uint8Array(HEADER_LEN + size), out = new DataView(file.buffer);
+    const tag = (text, at) => [...text].forEach((c, i) => out.setUint8(at + i, c.charCodeAt(0)));
+    tag('RIFF', 0);
+    out.setUint32(4, HEADER_LEN - CHUNK_LEN + size, true);
+    tag('WAVEfmt ', 8);
+    out.setUint32(16, FMT_LEN, true);
+    out.setUint16(20, PCM, true);
+    out.setUint16(22, channels.length, true);
+    out.setUint32(24, rate, true);
+    out.setUint32(28, rate*channels.length*BYTES, true);
+    out.setUint16(32, channels.length*BYTES, true);
+    out.setUint16(34, BITS, true);
+    tag('data', 36);
+    out.setUint32(40, size, true);
+    let at = HEADER_LEN;
+    for (let i = 0; i < count; i++) {
+      for (const channel of channels) {
+        out.setInt16(at, Math.trunc(Math.min(Math.max(channel[i] ?? 0, -1), 1)*SAMPLE_MAX), true);
+        at += BYTES;
+      }
+    }
+    return file;
+  }
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // resampler.js -- change the sample rate of audio that arrives in pieces.
+  //
+  // Each output sample is a weighted sum of the input samples around its time, with a sinc
+  // function in a Kaiser window as weights. That also removes the frequencies that the lower of
+  // the two rates cannot carry. The times repeat, so all weights are computed once.
+
+  const gcd = (a, b) => b ? gcd(b, a % b) : a;
+  /** modified Bessel function of order 0 */
+  function bessel(x) {
+    let sum = 1;
+    for (let k = 1, term = 1; term > 1e-12*sum; k++) sum += term *= (x/2/k)**2;
+    return sum;
+  }
+  const sinc = x => x ? Math.sin(Math.PI*x)/(Math.PI*x) : 1;
+
+  class Resampler {
+    #up; #down; #half; #weights;             // the output rate is up/down of the input rate
+    #left; #skipped; #count = 0;             // input still needed, input dropped, output samples made
+
+    constructor(from, to = SAMPLE_RATE) {
+      if (!(Number.isInteger(from) && from > 0 && Number.isInteger(to) && to > 0)) throw new RangeError(`cannot convert ${from} to ${to} Hz`);
+      const common = gcd(from, to), lower = Math.min(from, to)/from;        // lower rate, relative to the input
+      this.#up = to/common;
+      this.#down = from/common;
+      this.#half = Math.ceil(RESAMPLE_CROSSINGS/lower);
+      this.#weights = Array.from({length: this.#up}, (_, phase) => {
+        const weights = Float64Array.from({length: 2*this.#half}, (_, i) => {
+          const x = i - this.#half + 1 - phase/this.#up, edge = x/this.#half;
+          return Math.abs(edge) >= 1 ? 0 : sinc(x*lower)*bessel(RESAMPLE_BETA*Math.sqrt(1 - edge*edge));
+        });
+        const sum = weights.reduce((a, b) => a + b);
+        return weights.map(w => w/sum);
+      });
+      this.#left = new Float32Array(this.#half - 1);         // silence before the first sample
+      this.#skipped = 1 - this.#half;
+    }
+
+    /** The output for the next piece of input. Output sample n belongs to the time n/to; it comes
+     * as soon as the few input samples after it are there. */
+    process(input) {
+      const x = new Float32Array(this.#left.length + input.length), half = this.#half, out = [];
+      x.set(this.#left);
+      x.set(input, this.#left.length);
+      for (;; this.#count++) {
+        const position = this.#count*this.#down, start = Math.floor(position/this.#up) - half + 1 - this.#skipped;
+        if (start + 2*half > x.length) {
+          const used = Math.min(start, x.length);
+          this.#left = x.slice(used);
+          this.#skipped += used;
+          return Float32Array.from(out);
+        }
+        const weights = this.#weights[position % this.#up];
+        let sum = 0;
+        for (let i = 0; i < weights.length; i++) sum += weights[i]*x[start + i];
+        out.push(sum);
+      }
+    }
+  }
+
+  /** a whole recording at another sample rate */
+  function resample(samples, from, to = SAMPLE_RATE) {
+    const resampler = new Resampler(from, to), out = new Float32Array(Math.round(samples.length*to/from));
+    const padded = new Float32Array(samples.length + Math.ceil(2*(RESAMPLE_CROSSINGS + 1)*Math.max(from/to, 1)));
+    padded.set(samples);
+    out.set(resampler.process(padded).subarray(0, out.length));
+    return out;
+  }
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // font.js -- characters of 6 x 9 pixels for the labels of the spectrogram, ASCII 32 to 95.
+  // One number per column, bit 0 is the top row.
+  const UNKNOWN = [0x01c, 0x002, 0x1a2, 0x192, 0x00a, 0x00c];
+  const GLYPHS = {
+    ' ': [0x000, 0x000, 0x000, 0x000, 0x000, 0x000], "'": [0x000, 0x000, 0x007, 0x007, 0x000, 0x000],
+    '*': [0x092, 0x054, 0x038, 0x038, 0x054, 0x092], '+': [0x010, 0x010, 0x07e, 0x07e, 0x010, 0x010],
+    ';': [0x000, 0x100, 0x1c6, 0x0c6, 0x000, 0x000], ',': [0x000, 0x100, 0x1c0, 0x0c0, 0x000, 0x000], '-': [0x010, 0x010, 0x010, 0x010, 0x010, 0x010],
+    '.': [0x000, 0x000, 0x0c0, 0x0c0, 0x000, 0x000], '/': [0x180, 0x040, 0x020, 0x010, 0x00c, 0x003],
+    0: [0x0fe, 0x141, 0x121, 0x119, 0x105, 0x0fe], 1: [0x100, 0x102, 0x1ff, 0x1ff, 0x100, 0x100],
+    2: [0x182, 0x141, 0x121, 0x111, 0x109, 0x106], 3: [0x082, 0x101, 0x111, 0x111, 0x111, 0x0ee],
+    4: [0x030, 0x028, 0x024, 0x022, 0x1ff, 0x020], 5: [0x08f, 0x109, 0x109, 0x109, 0x109, 0x0f1],
+    6: [0x0fe, 0x109, 0x109, 0x109, 0x109, 0x0f2], 7: [0x001, 0x001, 0x1c1, 0x031, 0x00d, 0x003],
+    8: [0x0ee, 0x111, 0x111, 0x111, 0x111, 0x0ee], 9: [0x08e, 0x111, 0x111, 0x111, 0x111, 0x0fe],
+    ':': [0x000, 0x000, 0x0c6, 0x0c6, 0x000, 0x000], '<': [0x010, 0x028, 0x044, 0x082, 0x101, 0x000],
+    '=': [0x044, 0x044, 0x044, 0x044, 0x044, 0x044], '>': [0x000, 0x101, 0x082, 0x044, 0x028, 0x010],
+    '?': [0x002, 0x001, 0x1a1, 0x1b1, 0x009, 0x006], A: [0x1fc, 0x022, 0x021, 0x021, 0x022, 0x1fc],
+    B: [0x1ff, 0x111, 0x111, 0x111, 0x111, 0x0ee], C: [0x0fe, 0x101, 0x101, 0x101, 0x101, 0x082],
+    D: [0x1ff, 0x101, 0x101, 0x101, 0x101, 0x0fe], E: [0x1ff, 0x111, 0x111, 0x111, 0x111, 0x101],
+    F: [0x1ff, 0x011, 0x011, 0x011, 0x011, 0x001], G: [0x0fe, 0x101, 0x101, 0x111, 0x111, 0x0f2],
+    H: [0x1ff, 0x010, 0x010, 0x010, 0x010, 0x1ff], I: [0x000, 0x101, 0x1ff, 0x1ff, 0x101, 0x000],
+    J: [0x0c0, 0x100, 0x100, 0x101, 0x1ff, 0x0ff], K: [0x1ff, 0x010, 0x028, 0x044, 0x082, 0x101],
+    L: [0x1ff, 0x100, 0x100, 0x100, 0x100, 0x100], M: [0x1ff, 0x006, 0x00c, 0x00c, 0x006, 0x1ff],
+    N: [0x1ff, 0x006, 0x00c, 0x010, 0x020, 0x1ff], O: [0x0fe, 0x101, 0x101, 0x101, 0x101, 0x0fe],
+    P: [0x1ff, 0x011, 0x011, 0x011, 0x011, 0x00e], Q: [0x0fe, 0x101, 0x101, 0x141, 0x081, 0x17e],
+    R: [0x1ff, 0x011, 0x011, 0x031, 0x051, 0x18e], S: [0x08e, 0x111, 0x111, 0x111, 0x111, 0x0e2],
+    T: [0x001, 0x001, 0x1ff, 0x1ff, 0x001, 0x001], U: [0x0ff, 0x100, 0x100, 0x100, 0x100, 0x0ff],
+    V: [0x03f, 0x0c0, 0x100, 0x100, 0x0c0, 0x03f], W: [0x1ff, 0x060, 0x030, 0x030, 0x060, 0x1ff],
+    X: [0x183, 0x06c, 0x010, 0x010, 0x06c, 0x183], Y: [0x003, 0x00c, 0x1f0, 0x1f0, 0x00c, 0x003],
+    Z: [0x1c1, 0x121, 0x111, 0x109, 0x105, 0x103], '_': [0x100, 0x100, 0x100, 0x100, 0x100, 0x100]};
+
+  /** the 6 columns of a character; small letters are drawn as capitals */
+  const glyph = c => GLYPHS[c.toUpperCase()] ?? UNKNOWN;
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // spectrogram.js -- a picture of a recording like the waterfall of WSJT-X: frequency from
+  // left to right, time from top to bottom, with a box and a label for each message.
+
+  const {SPEC_BINS, SPEC_DF, SPEC_FFT, SPEC_STEP} = C;
+  const clamp = (v, low, high) => Math.min(Math.max(v, low), high);
+
+  /** settings of the picture and their defaults */
+  const SPECTROGRAM_DEFAULTS = {
+    low: 0, high: 4000,                      // Hz
+    darkest: -8, brightest: 24,              // dB relative to the noise
+    rowPixels: 2,                            // height of each 0.04 s of time
+    evenOut: false,                          // take out level changes over time
+    boxes: true, labels: true, ruler: true, syncCurve: true,
+    syncMax: 6, syncHeight: 90,              // value at the top of the curve, and its height in pixels
+    noise: null                              // level of each column, instead of the one of this recording
+  };
+
+  // ---- palette ---------------------------------------------------------------------------
+
+  // a gradient from navy over blue, grey and yellow to red: position, red, green, blue
+  const GRADIENT = [[0, 0, 0, 36], [0.18, 8, 16, 150], [0.38, 22, 36, 210], [0.55, 70, 110, 205], [0.66, 170, 185, 190],
+    [0.76, 236, 232, 120], [0.86, 255, 224, 40], [0.94, 255, 150, 10], [1, 214, 26, 20]];
+  const palette = new Uint8Array(3*PALETTE_SIZE);
+  for (let i = 0; i < GRADIENT_SIZE; i++) {
+    const t = i/(GRADIENT_SIZE - 1), k = clamp(GRADIENT.findIndex(point => t <= point[0]), 1, GRADIENT.length - 1);
+    const [t0, ...a] = GRADIENT[k - 1], [t1, ...b] = GRADIENT[k];
+    palette.set(a.map((v, j) => Math.floor(v + (t - t0)/(t1 - t0)*(b[j] - v) + 0.5)), 3*i);
+  }
+  for (const [colour, ...rgb] of [[COL_RULER, 0, 0, 0], [COL_TICK, 190, 190, 190], [COL_TEXT, 255, 255, 255],
+    [COL_TEXT_BACK, 12, 12, 28], [COL_BOX, 255, 0, 255], [COL_SYNC, 255, 255, 255], [COL_THRESHOLD, 140, 140, 150]]) {
+    palette.set(rgb, 3*colour);
+  }
+
+  // ---- drawing ---------------------------------------------------------------------------
+
+  class Picture {
+    constructor(width, height) {
+      this.width = width;
+      this.height = height;
+      this.pixels = new Uint8Array(width*height);
+    }
+    /** fills a rectangle, both corners included, as far as it is in the picture */
+    fill(x0, y0, x1, y1, colour) {
+      for (let y = Math.max(y0, 0); y <= Math.min(y1, this.height - 1); y++) {
+        for (let x = Math.max(x0, 0); x <= Math.min(x1, this.width - 1); x++) this.pixels[y*this.width + x] = colour;
+      }
+    }
+    text(x, y, text, colour) {
+      [...text].forEach((c, n) => glyph(c).forEach((column, i) => {
+        const at = x + n*GLYPH_ADVANCE + i;
+        for (let j = 0; j < GLYPH_HEIGHT; j++) if (column >> j & 1) this.fill(at, y + j, at, y + j, colour);
+      }));
+    }
+  }
+
+  // ---- levels ----------------------------------------------------------------------------
+
+  const nth = (values, n) => values.slice().sort()[n];
+
+  /** Noise level of each bin. A signal lasts 12.6 of the 15 s, so the lowest tenth of the
+   * values of a bin are from the gap between transmissions. The power of noise is distributed
+   * exponentially, so that its mean follows from the 10th percentile. */
+  function noiseLevels(power, rows, width) {
+    const total = Float32Array.from({length: rows}, (_, r) => power.subarray(r*width, (r + 1)*width).reduce((a, b) => a + b, 0));
+    // recordings can have parts of digital silence, which are no measure of the noise
+    const least = nth(total, rows - 1 - (rows >> 1))*SILENT_ROW;
+    let used = [...total.keys()].filter(r => total[r] > least);
+    if (used.length < MIN_ROWS) used = [...total.keys()];
+    const rank = Math.max(Math.trunc(used.length/NOISE_QUANTILE), 1), column = new Float32Array(used.length);
+    return Float64Array.from({length: width}, (_, x) => {
+      used.forEach((r, i) => { column[i] = power[r*width + x]; });
+      return Math.max(nth(column, rank), TINY_POWER)*P10_TO_MEAN;
+    });
+  }
+
+  /** The first and last sample to use: without the digital silence at both ends and half a
+   * window more, because a hard cut spreads over all frequencies. */
+  function usedSamples(samples) {
+    let first = 0, last = samples.length - 1;
+    while (first < samples.length && samples[first] === 0) first++;
+    while (last > first && samples[last] === 0) last--;
+    return last - first + 1 < 4*SPEC_FFT ? [0, samples.length - 1] : [first + SPEC_BINS, last - SPEC_BINS];
+  }
+
+  /** Draws a recording.
+   *   samples: see Decoder.decode
+   *   messages: with boxes and labels, as from Decoder.decode; the label is their index and text
+   *   sync: Decoder.sync, for the curve at the bottom
+   *   settings: see SPECTROGRAM_DEFAULTS
+   * Returns {width, height, pixels, palette}, or null if there is nothing to draw. Also
+   * start: time in s in the middle of the first row, and levels, for each column: {freq, noise, mean, max}. */
+  function drawSpectrogram(samples, messages = [], sync = null, settings = {}) {
+    const set = {...SPECTROGRAM_DEFAULTS, ...settings};
+    const rowPixels = clamp(Math.trunc(set.rowPixels), 1, ROW_PIXELS_MAX);
+    const low = Math.max(Math.round(set.low/SPEC_DF), 0), high = Math.min(Math.round(set.high/SPEC_DF), SPEC_BINS), width = high - low;
+    const audio = Float32Array.from(samples), [first, last] = usedSamples(audio);
+    if (!(samples instanceof Int16Array)) audio.forEach((v, i) => { audio[i] = v*SAMPLE_MAX; });
+    const rows = Math.floor((last - first + 1 - SPEC_FFT)/SPEC_STEP) + 1;
+    if (!(width > 0) || rows < 2) return null;
+    const bottom = rows*rowPixels, picture = new Picture(width, bottom + (set.ruler ? RULER_HEIGHT : 0));
+
+    const spectrum = new PowerSpectrum(SPEC_FFT), window = nuttallWindow(SPEC_FFT), line = new Float32Array(SPEC_BINS + 1);
+    const power = new Float32Array(rows*width);
+    for (let r = 0; r < rows; r++) {
+      spectrum.run(audio, first + r*SPEC_STEP, SPEC_FFT, window, line, 1, SPEC_BINS, 1);
+      line[0] = spectrum.zero;
+      power.set(line.subarray(low, high), r*width);
+    }
+    const noise = set.noise ?? noiseLevels(power, rows, width);
+    const levels = Array.from(noise, (level, x) => {
+      let sum = 0, max = 0;
+      for (let r = 0; r < rows; r++) { const v = power[r*width + x]; sum += v; max = Math.max(max, v); }
+      return {freq: (low + x)*SPEC_DF, noise: level, mean: sum/rows, max};
+    });
+
+    const span = set.brightest - set.darkest > 0 ? set.brightest - set.darkest : 1, db = new Float32Array(width);
+    for (let r = 0; r < rows; r++) {
+      for (let x = 0; x < width; x++) db[x] = 10*Math.log10(Math.max(power[r*width + x], TINY_POWER)/noise[x]);
+      const offset = set.evenOut ? nth(db, width >> 1) + MEDIAN_DB : 0;
+      for (let x = 0; x < width; x++) {
+        const colour = Math.floor(clamp((db[x] - offset - set.darkest)/span, 0, 1)*(GRADIENT_SIZE - 1) + 0.5);
+        for (let k = 0; k < rowPixels; k++) picture.pixels[(r*rowPixels + k)*width + x] = colour;
+      }
+    }
+    if (set.ruler) drawRuler(picture, bottom, low);
+    drawMessages(picture, bottom, low, messages, set, time => Math.trunc((time*SAMPLE_RATE - first)/SPEC_STEP + 0.5)*rowPixels, rowPixels);
+    if (set.syncCurve && sync) drawSync(picture, bottom, low, sync, set);
+    return {width, height: picture.height, pixels: picture.pixels, palette, start: (first + SPEC_BINS)/SAMPLE_RATE, levels};
+  }
+
+  function drawRuler(picture, bottom, low) {
+    picture.fill(0, bottom, picture.width - 1, picture.height - 1, COL_RULER);
+    for (let hz = 0; hz <= RULER_END; hz += TICK) {
+      const x = Math.round(hz/SPEC_DF) - low, labelled = hz % TICK_LABEL === 0;
+      if (x < 0 || x >= picture.width) continue;
+      picture.fill(x, bottom, x, bottom + (labelled ? TICK_LEN_LABEL : TICK_LEN) - 1, COL_TICK);
+      if (!labelled) continue;
+      const text = String(hz), size = text.length*GLYPH_ADVANCE;
+      picture.text(Math.min(Math.max(x - ((size - 1) >> 1), 0), picture.width - size), bottom + RULER_TEXT_Y, text, COL_TICK);
+    }
+  }
+
+  function drawMessages(picture, bottom, low, messages, set, rowAt, rowPixels) {
+    const signalWidth = Math.round(TONES$1*BAUD/SPEC_DF), signalHeight = Math.trunc(SIGNAL_SAMPLES/SPEC_STEP + 0.5)*rowPixels;
+    const places = messages.map(({message, freq, dt}, index) => ({
+      text: `${index} ${message}`.slice(0, LABEL_CHARS).trimEnd(),
+      x: Math.round(freq/SPEC_DF) - low, y: clamp(rowAt(dt + NOMINAL_START), 0, bottom - 1)
+    })).filter(({x}) => x >= 0 && x < picture.width);
+    if (set.boxes) {
+      for (const {x, y} of places) {
+        const x0 = Math.max(x - 1, 0), x1 = Math.min(x + signalWidth, picture.width - 1);
+        const y0 = Math.max(y - 1, 0), y1 = Math.min(y + signalHeight, bottom - 1);
+        picture.fill(x0, y0, x1, y0, COL_BOX);
+        picture.fill(x0, y1, x1, y1, COL_BOX);
+        picture.fill(x0, y0, x0, y1, COL_BOX);
+        picture.fill(x1, y0, x1, y1, COL_BOX);
+      }
+    }
+    if (!set.labels) return;
+    let next = 0;                            // labels are staggered so that they do not cover each other
+    for (const {text, x, y} of places) {
+      const top = Math.max(y, next), size = text.length*GLYPH_ADVANCE;
+      next = top + LABEL_STEP;
+      if (top < 1 || top + GLYPH_HEIGHT >= bottom) continue;
+      let left = x + signalWidth + LABEL_GAP, shown = text;
+      if (left + size + 1 >= picture.width) left = picture.width - size - 2;
+      if (left < 1) {
+        left = 1;
+        if (size > picture.width - 3) shown = text.slice(0, Math.trunc((picture.width - 3)/GLYPH_ADVANCE));
+      }
+      picture.fill(left - 1, top - 1, left + shown.length*GLYPH_ADVANCE, Math.min(top + GLYPH_HEIGHT, bottom - 1), COL_TEXT_BACK);
+      picture.text(left, top, shown, COL_TEXT);
+    }
+  }
+
+  /** The match with the sync tones at each frequency, and the threshold for candidates. */
+  function drawSync(picture, bottom, low, {match, low: from, threshold}, set) {
+    if (Math.trunc(set.syncHeight) <= SYNC_MIN_HEIGHT) return;
+    const height = Math.min(Math.trunc(set.syncHeight), bottom >> 1), base = bottom - 1, top = base - height;
+    const full = set.syncMax > SYNC_MIN_SCALE ? set.syncMax : SPECTROGRAM_DEFAULTS.syncMax;
+    for (let i = top*picture.width; i < bottom*picture.width; i++) picture.pixels[i] = Math.trunc(picture.pixels[i]/SYNC_DIM);
+    const heightOf = v => base - Math.trunc(v/full*height + 0.5), line = heightOf(threshold);
+    for (let x = 0; x < picture.width && line >= top; x += SYNC_DASH) {
+      if (x + low - from in match) picture.fill(x, line, x, line, COL_THRESHOLD);        // only where it was searched
+    }
+    let before = null;
+    for (let x = 0; x < picture.width; x++) {
+      const v = match[x + low - from] ?? NaN;
+      if (Number.isNaN(v)) { before = null; continue; }
+      const y = Math.max(heightOf(clamp(v, 0, full)), top);
+      picture.fill(x, Math.min(y, before ?? y), x, Math.max(y, before ?? y), COL_SYNC);
+      before = y;
+    }
+  }
+
+  exports.Callsigns = Callsigns;
+  exports.Decoder = Decoder;
+  exports.MessageError = MessageError;
+  exports.Resampler = Resampler;
+  exports.SPECTROGRAM_DEFAULTS = SPECTROGRAM_DEFAULTS;
+  exports.decode = decode;
+  exports.drawSpectrogram = drawSpectrogram;
+  exports.encode = encode;
+  exports.messageTones = messageTones;
+  exports.readWav = readWav;
+  exports.resample = resample;
+  exports.writeWav = writeWav;
+
+  return exports;
+
+})({});
+return library; };
+var express8js = createExpress8js();

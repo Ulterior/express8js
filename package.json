@@ -2,15 +2,70 @@
   "name": "express8js",
   "version": "1.0.0",
   "description": "FT8 decoder and encoder in plain JavaScript",
-  "keywords": ["ft8", "ham-radio", "amateur-radio", "wsjt-x", "decoder", "encoder"],
+  "keywords": [
+    "ft8",
+    "ham-radio",
+    "amateur-radio",
+    "wsjt-x",
+    "decoder",
+    "encoder"
+  ],
   "author": "Leo LY1H",
   "license": "GPL-3.0-only",
-  "repository": "github:Ulterior/express8js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ulterior/express8js.git"
+  },
+  "homepage": "https://github.com/Ulterior/express8js#readme",
+  "bugs": "https://github.com/Ulterior/express8js/issues",
   "type": "module",
-  "exports": {".": {"types": "./src/index.d.ts", "default": "./src/index.js"}},
-  "types": "./src/index.d.ts",
-  "bin": {"express8js-decode": "bin/decode.js", "express8js-encode": "bin/encode.js"},
-  "files": ["bin", "src", "NOTICE"],
-  "engines": {"node": ">=18.3"},
-  "scripts": {"test": "node --test"}
+  "exports": {
+    ".": {
+      "browser": {
+        "types": "./dist/express8js.d.mts",
+        "default": "./dist/express8js.browser.mjs"
+      },
+      "import": {
+        "types": "./dist/express8js.d.mts",
+        "default": "./dist/express8js.mjs"
+      },
+      "require": {
+        "types": "./dist/express8js.d.cts",
+        "default": "./dist/express8js.cjs"
+      }
+    },
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/express8js.cjs",
+  "module": "./dist/express8js.mjs",
+  "types": "./dist/express8js.d.cts",
+  "unpkg": "./dist/express8js.min.js",
+  "jsdelivr": "./dist/express8js.min.js",
+  "bin": {
+    "express8js-decode": "dist/express8js-decode.mjs",
+    "express8js-encode": "dist/express8js-encode.mjs"
+  },
+  "files": [
+    "dist",
+    "src",
+    "NOTICE"
+  ],
+  "sideEffects": [
+    "./dist/express8js.js",
+    "./dist/express8js.min.js"
+  ],
+  "engines": {
+    "node": ">=18.3"
+  },
+  "scripts": {
+    "build": "rollup --config",
+    "test": "node --test",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "devDependencies": {
+    "rollup": "^4.71.1",
+    "terser": "^5.51.4"
+  }
 }

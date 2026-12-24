@@ -1,6 +1,8 @@
 // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
-// png.js -- write a picture with a palette as a PNG file.
+// png.js -- write a picture with a palette as a PNG file. Only for Node.js; in a browser, draw
+// the picture on a canvas.
 import {deflateSync} from 'node:zlib';
+import {drawSpectrogram} from './spectrogram.js';
 
 const SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10], CRC_POLYNOMIAL = 0xedb88320;
 const BIT_DEPTH = 8, COLOR_PALETTE = 3, NO_FILTER = 0;
@@ -36,4 +38,10 @@ export function encodePng({width, height, pixels, palette}) {
   }
   return Buffer.concat([Buffer.from(SIGNATURE), chunk('IHDR', header), chunk('PLTE', palette), chunk('IDAT', deflateSync(rows)),
     chunk('IEND', Buffer.alloc(0))]);
+}
+
+/** The picture of drawSpectrogram as a PNG file, or null if there is nothing to draw. */
+export function spectrogramPng(...args) {
+  const picture = drawSpectrogram(...args);
+  return picture && encodePng(picture);
 }

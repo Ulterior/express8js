@@ -69,6 +69,10 @@ export const BAND_MAX_BIN = 80384;         // bins kept (5024 Hz; the band ends 
 export const BAND_BLOCKS = BAND_MAX_BIN/BAND_BLOCK;
 export const BAND_ALIGN = 256;             // the kept band starts and ends at multiples
 
+// change of the sample rate: up to 5 kHz pass, and nothing above 7 kHz is folded back into them
+export const RESAMPLE_CROSSINGS = 16;     // zero crossings of the sinc function on each side
+export const RESAMPLE_BETA = 8;           // of the Kaiser window
+
 // signal subtraction
 export const FILTER_LEN = 4000;            // length of the low-pass filter
 export const SUB_BLOCK = 16;               // its output is computed every 16th sample

@@ -4,7 +4,6 @@
 import * as C from './constants.js';
 import {PowerSpectrum} from './fft.js';
 import {glyph} from './font.js';
-import {encodePng} from './png.js';
 import {nuttallWindow} from './search.js';
 
 const {SPEC_BINS, SPEC_DF, SPEC_FFT, SPEC_STEP} = C;
@@ -17,7 +16,8 @@ export const SPECTROGRAM_DEFAULTS = {
   rowPixels: 2,                            // height of each 0.04 s of time
   evenOut: false,                          // take out level changes over time
   boxes: true, labels: true, ruler: true, syncCurve: true,
-  syncMax: 6, syncHeight: 90               // value at the top of the curve, and its height in pixels
+  syncMax: 6, syncHeight: 90,              // value at the top of the curve, and its height in pixels
+  noise: null                              // level of each column, instead of the one of this recording
 };
 
 // ---- palette ---------------------------------------------------------------------------
@@ -93,7 +93,7 @@ function usedSamples(samples) {
  *   sync: Decoder.sync, for the curve at the bottom
  *   settings: see SPECTROGRAM_DEFAULTS
  * Returns {width, height, pixels, palette}, or null if there is nothing to draw. Also
- * levels, for each column: {freq, noise, mean, max}. */
+ * start: time in s in the middle of the first row, and levels, for each column: {freq, noise, mean, max}. */
 export function drawSpectrogram(samples, messages = [], sync = null, settings = {}) {
   const set = {...SPECTROGRAM_DEFAULTS, ...settings};
   const rowPixels = clamp(Math.trunc(set.rowPixels), 1, C.ROW_PIXELS_MAX);
@@ -111,7 +111,7 @@ export function drawSpectrogram(samples, messages = [], sync = null, settings = 
     line[0] = spectrum.zero;
     power.set(line.subarray(low, high), r*width);
   }
-  const noise = noiseLevels(power, rows, width);
+  const noise = set.noise ?? noiseLevels(power, rows, width);
   const levels = Array.from(noise, (level, x) => {
     let sum = 0, max = 0;
     for (let r = 0; r < rows; r++) { const v = power[r*width + x]; sum += v; max = Math.max(max, v); }
@@ -130,7 +130,7 @@ export function drawSpectrogram(samples, messages = [], sync = null, settings = 
   if (set.ruler) drawRuler(picture, bottom, low);
   drawMessages(picture, bottom, low, messages, set, time => Math.trunc((time*C.SAMPLE_RATE - first)/SPEC_STEP + 0.5)*rowPixels, rowPixels);
   if (set.syncCurve && sync) drawSync(picture, bottom, low, sync, set);
-  return {width, height: picture.height, pixels: picture.pixels, palette, levels};
+  return {width, height: picture.height, pixels: picture.pixels, palette, start: (first + SPEC_BINS)/C.SAMPLE_RATE, levels};
 }
 
 function drawRuler(picture, bottom, low) {
@@ -196,10 +196,4 @@ function drawSync(picture, bottom, low, {match, low: from, threshold}, set) {
     picture.fill(x, Math.min(y, before ?? y), x, Math.max(y, before ?? y), C.COL_SYNC);
     before = y;
   }
-}
-
-/** The same as a PNG file, or null if there is nothing to draw. */
-export function spectrogramPng(...args) {
-  const picture = drawSpectrogram(...args);
-  return picture && encodePng(picture);
 }
