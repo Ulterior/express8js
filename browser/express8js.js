@@ -1,4 +1,4 @@
-/*! express8js 1.0.0, FT8 decoder and encoder. Copyright (C) 2026 Leo, LY1H. License: GPL-3.0-only.
+/*! express8js 1.0.1, FT8 decoder and encoder. Copyright (C) 2026 Leo, LY1H. License: GPL-3.0-only.
  * Source code, license and credits: https://github.com/Ulterior/express8js */
 var createExpress8js = () => {
 var library = (function (exports) {
