@@ -1,11 +1,14 @@
 // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
 // bp.js -- belief propagation, the first and faster stage of the error correction.
-import {ATANH_LIMIT_1, ATANH_LIMIT_2, ATANH_LIMIT_3, ATANH_LIMIT_4, ATANH_MAX, ATANH_OFFSET_2, ATANH_OFFSET_3, ATANH_OFFSET_4,
-  ATANH_SLOPE_1, ATANH_SLOPE_2, ATANH_SLOPE_3, ATANH_SLOPE_4, BIT_CHECKS, BP_MAX_ITER, BP_MIN_CHECKS, BP_MIN_ITER, BP_STALL,
-  CHECK_BITS, LDPC_K, LDPC_M, LDPC_N, TANH_LIMIT, TANH_P1, TANH_P11, TANH_P13, TANH_P3, TANH_P5, TANH_P7, TANH_P9, TANH_Q0,
-  TANH_Q2, TANH_Q4, TANH_Q6} from './constants.js';
+import * as C from './constants.js';
 import {CHECKS} from './ldpc-tables.js';
 import {crcOf} from './ldpc.js';
+
+// Constants of this file are faster than imported ones, which V8 reads from memory each time.
+const {BIT_CHECKS, BP_MAX_ITER, BP_MIN_CHECKS, BP_MIN_ITER, BP_STALL, CHECK_BITS, LDPC_K, LDPC_M, LDPC_N} = C;
+const {TANH_LIMIT, TANH_P1, TANH_P3, TANH_P5, TANH_P7, TANH_P9, TANH_P11, TANH_P13, TANH_Q0, TANH_Q2, TANH_Q4, TANH_Q6} = C;
+const {ATANH_LIMIT_1, ATANH_LIMIT_2, ATANH_LIMIT_3, ATANH_LIMIT_4, ATANH_MAX, ATANH_OFFSET_2, ATANH_OFFSET_3, ATANH_OFFSET_4,
+  ATANH_SLOPE_1, ATANH_SLOPE_2, ATANH_SLOPE_3, ATANH_SLOPE_4} = C;
 
 // Edge e = CHECK_BITS*m + t joins check m and its bit number t.
 const size = Uint8Array.from(CHECKS, bits => bits.length);

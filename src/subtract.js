@@ -182,7 +182,9 @@ const rest = new Float32Array(SLOT_SAMPLES + 2);
 function powerLeft(audio, at, first, last, freq, fix) {
   const half = fix ? TRIAL_FFT_FIX : TRIAL_FFT, fft = trialFft[half] ??= new FFT(half);
   amplitude(audio, at);
-  rest.fill(0);
+  // silence where the signal is outside the recording; after the signal it always is
+  rest.fill(0, 0, Math.min(Math.max(first - at, 0), SIGNAL_SAMPLES));
+  rest.fill(0, Math.min(Math.max(last - at, 0), SIGNAL_SAMPLES), SIGNAL_SAMPLES);
   removeFrom(audio, at, rest, 0, first, last);
   for (let i = 0; i < half; i++) { fft.inR[i] = rest[2*i]; fft.inI[i] = rest[2*i + 1]; }
   fft.run();

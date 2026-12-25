@@ -10,11 +10,11 @@ var library = (function (exports) {
   // ==== 1  FT8 protocol ========================================================
 
   // LDPC (174,91) code
-  const LDPC_N$1 = 174;                 // bits of a codeword
-  const LDPC_K = 91;                  // information bits: MSG_BITS + CRC_BITS
-  const LDPC_M = 83;                  // parity bits
-  const BIT_CHECKS = 3;               // parity checks of each bit
-  const CHECK_BITS = 7;               // bits of each parity check (some have 6)
+  const LDPC_N$2 = 174;                 // bits of a codeword
+  const LDPC_K$1 = 91;                  // information bits: MSG_BITS + CRC_BITS
+  const LDPC_M$1 = 83;                  // parity bits
+  const BIT_CHECKS$1 = 3;               // parity checks of each bit
+  const CHECK_BITS$1 = 7;               // bits of each parity check (some have 6)
   const MSG_BITS = 77;
   const CRC_BITS = 14;
   const CRC_POLYNOMIAL = 0x2757;      // without its highest term
@@ -161,10 +161,10 @@ var library = (function (exports) {
                                              // points is no more than this
 
   // belief propagation
-  const BP_MAX_ITER = 30;
-  const BP_STALL = 5;                 // give up after this many rounds without gain
-  const BP_MIN_ITER = 10;             //   ... but not before this one
-  const BP_MIN_CHECKS = 15;           //   ... nor with so few checks unsatisfied
+  const BP_MAX_ITER$1 = 30;
+  const BP_STALL$1 = 5;                 // give up after this many rounds without gain
+  const BP_MIN_ITER$1 = 10;             //   ... but not before this one
+  const BP_MIN_CHECKS$1 = 15;           //   ... nor with so few checks unsatisfied
 
   // ordered-statistics decoding
   const OSD_TRIES_DEEP = 2;           // sets of soft bits tried at depth 3
@@ -486,33 +486,33 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   // tanh x = x (P1 + P3 x^2 + ... + P13 x^12)/(Q0 + Q2 x^2 + Q4 x^4 + Q6 x^6) for |x| <= TANH_LIMIT;
   // beyond it tanh is 1 to float accuracy
-  const TANH_LIMIT = 7.90531110763549805;
-  const TANH_P1 = 4.89352455891786e-03;
-  const TANH_P3 = 6.37261928875436e-04;
-  const TANH_P5 = 1.48572235717979e-05;
-  const TANH_P7 = 5.12229709037114e-08;
-  const TANH_P9 = -860467152213735e-25;
-  const TANH_P11 = 2.00018790482477e-13;
-  const TANH_P13 = -276076847742355e-30;
-  const TANH_Q0 = 4.89352518554385e-03;
-  const TANH_Q2 = 2.26843463243900e-03;
-  const TANH_Q4 = 1.18534705686654e-04;
-  const TANH_Q6 = 1.19825839466702e-06;
+  const TANH_LIMIT$1 = 7.90531110763549805;
+  const TANH_P1$1 = 4.89352455891786e-03;
+  const TANH_P3$1 = 6.37261928875436e-04;
+  const TANH_P5$1 = 1.48572235717979e-05;
+  const TANH_P7$1 = 5.12229709037114e-08;
+  const TANH_P9$1 = -860467152213735e-25;
+  const TANH_P11$1 = 2.00018790482477e-13;
+  const TANH_P13$1 = -276076847742355e-30;
+  const TANH_Q0$1 = 4.89352518554385e-03;
+  const TANH_Q2$1 = 2.26843463243900e-03;
+  const TANH_Q4$1 = 1.18534705686654e-04;
+  const TANH_Q6$1 = 1.19825839466702e-06;
 
   // atanh in straight pieces, as in WSJT-X: (x - offset)/slope between the limits, and ATANH_MAX above
   // the last one
-  const ATANH_LIMIT_1 = 0.664;
-  const ATANH_LIMIT_2 = 0.9217;
-  const ATANH_LIMIT_3 = 0.9951;
-  const ATANH_LIMIT_4 = 0.9998;
-  const ATANH_OFFSET_2 = 0.4064;      // the first piece starts at 0
-  const ATANH_OFFSET_3 = 0.8378;
-  const ATANH_OFFSET_4 = 0.9914;
-  const ATANH_SLOPE_1 = 0.83;
-  const ATANH_SLOPE_2 = 0.322;
-  const ATANH_SLOPE_3 = 0.0524;
-  const ATANH_SLOPE_4 = 0.0012;
-  const ATANH_MAX = 7;
+  const ATANH_LIMIT_1$1 = 0.664;
+  const ATANH_LIMIT_2$1 = 0.9217;
+  const ATANH_LIMIT_3$1 = 0.9951;
+  const ATANH_LIMIT_4$1 = 0.9998;
+  const ATANH_OFFSET_2$1 = 0.4064;      // the first piece starts at 0
+  const ATANH_OFFSET_3$1 = 0.8378;
+  const ATANH_OFFSET_4$1 = 0.9914;
+  const ATANH_SLOPE_1$1 = 0.83;
+  const ATANH_SLOPE_2$1 = 0.322;
+  const ATANH_SLOPE_3$1 = 0.0524;
+  const ATANH_SLOPE_4$1 = 0.0012;
+  const ATANH_MAX$1 = 7;
 
   // the error function: a power series below ERF_SERIES_END, a continued fraction above it
   const ERF_SERIES_END = 2.5;
@@ -534,18 +534,18 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     AP_RRR: AP_RRR,
     AP_TYPES: AP_TYPES,
     AP_WIDTH: AP_WIDTH,
-    ATANH_LIMIT_1: ATANH_LIMIT_1,
-    ATANH_LIMIT_2: ATANH_LIMIT_2,
-    ATANH_LIMIT_3: ATANH_LIMIT_3,
-    ATANH_LIMIT_4: ATANH_LIMIT_4,
-    ATANH_MAX: ATANH_MAX,
-    ATANH_OFFSET_2: ATANH_OFFSET_2,
-    ATANH_OFFSET_3: ATANH_OFFSET_3,
-    ATANH_OFFSET_4: ATANH_OFFSET_4,
-    ATANH_SLOPE_1: ATANH_SLOPE_1,
-    ATANH_SLOPE_2: ATANH_SLOPE_2,
-    ATANH_SLOPE_3: ATANH_SLOPE_3,
-    ATANH_SLOPE_4: ATANH_SLOPE_4,
+    ATANH_LIMIT_1: ATANH_LIMIT_1$1,
+    ATANH_LIMIT_2: ATANH_LIMIT_2$1,
+    ATANH_LIMIT_3: ATANH_LIMIT_3$1,
+    ATANH_LIMIT_4: ATANH_LIMIT_4$1,
+    ATANH_MAX: ATANH_MAX$1,
+    ATANH_OFFSET_2: ATANH_OFFSET_2$1,
+    ATANH_OFFSET_3: ATANH_OFFSET_3$1,
+    ATANH_OFFSET_4: ATANH_OFFSET_4$1,
+    ATANH_SLOPE_1: ATANH_SLOPE_1$1,
+    ATANH_SLOPE_2: ATANH_SLOPE_2$1,
+    ATANH_SLOPE_3: ATANH_SLOPE_3$1,
+    ATANH_SLOPE_4: ATANH_SLOPE_4$1,
     BAD_CQ: BAD_CQ,
     BAND_ABOVE: BAND_ABOVE,
     BAND_ALIGN: BAND_ALIGN,
@@ -577,11 +577,11 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     BITS_BYTES: BITS_BYTES,
     BITS_NIBBLES: BITS_NIBBLES,
     BITS_PAIRS: BITS_PAIRS,
-    BIT_CHECKS: BIT_CHECKS,
-    BP_MAX_ITER: BP_MAX_ITER,
-    BP_MIN_CHECKS: BP_MIN_CHECKS,
-    BP_MIN_ITER: BP_MIN_ITER,
-    BP_STALL: BP_STALL,
+    BIT_CHECKS: BIT_CHECKS$1,
+    BP_MAX_ITER: BP_MAX_ITER$1,
+    BP_MIN_CHECKS: BP_MIN_CHECKS$1,
+    BP_MIN_ITER: BP_MIN_ITER$1,
+    BP_STALL: BP_STALL$1,
     BRIGHTEST_DB: BRIGHTEST_DB,
     BYTE_BITS: BYTE_BITS,
     CALL58_BITS: CALL58_BITS,
@@ -595,7 +595,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     CALL_CHARS_4: CALL_CHARS_4,
     CALL_LEN: CALL_LEN,
     CALL_SUFFIX_MAX: CALL_SUFFIX_MAX,
-    CHECK_BITS: CHECK_BITS,
+    CHECK_BITS: CHECK_BITS$1,
     CODE_WORD_BITS: CODE_WORD_BITS,
     CODE_WORD_MASK: CODE_WORD_MASK,
     CODE_WORD_SHIFT: CODE_WORD_SHIFT,
@@ -690,9 +690,9 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     LABEL_EDGE: LABEL_EDGE,
     LABEL_GAP: LABEL_GAP,
     LABEL_STEP: LABEL_STEP,
-    LDPC_K: LDPC_K,
-    LDPC_M: LDPC_M,
-    LDPC_N: LDPC_N$1,
+    LDPC_K: LDPC_K$1,
+    LDPC_M: LDPC_M$1,
+    LDPC_N: LDPC_N$2,
     LETTER_BASE: LETTER_BASE,
     LLR_LIMIT: LLR_LIMIT,
     LLR_SCALE: LLR_SCALE,
@@ -836,18 +836,18 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     SYNC_REJECT: SYNC_REJECT,
     SYNC_SPECTRA: SYNC_SPECTRA,
     SYNC_WEAK: SYNC_WEAK,
-    TANH_LIMIT: TANH_LIMIT,
-    TANH_P1: TANH_P1,
-    TANH_P11: TANH_P11,
-    TANH_P13: TANH_P13,
-    TANH_P3: TANH_P3,
-    TANH_P5: TANH_P5,
-    TANH_P7: TANH_P7,
-    TANH_P9: TANH_P9,
-    TANH_Q0: TANH_Q0,
-    TANH_Q2: TANH_Q2,
-    TANH_Q4: TANH_Q4,
-    TANH_Q6: TANH_Q6,
+    TANH_LIMIT: TANH_LIMIT$1,
+    TANH_P1: TANH_P1$1,
+    TANH_P11: TANH_P11$1,
+    TANH_P13: TANH_P13$1,
+    TANH_P3: TANH_P3$1,
+    TANH_P5: TANH_P5$1,
+    TANH_P7: TANH_P7$1,
+    TANH_P9: TANH_P9$1,
+    TANH_Q0: TANH_Q0$1,
+    TANH_Q2: TANH_Q2$1,
+    TANH_Q4: TANH_Q4$1,
+    TANH_Q6: TANH_Q6$1,
     TAPER_BINS: TAPER_BINS$1,
     TELEMETRY_BITS: TELEMETRY_BITS,
     TELEMETRY_DIGITS: TELEMETRY_DIGITS,
@@ -1186,11 +1186,11 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   // parity bits. A codeword is a Uint8Array of 174 bits.
 
   /** parity[m*LDPC_K + k] is 1 if parity bit m adds up information bit k */
-  const parityOf = new Uint8Array(LDPC_M*LDPC_K);
+  const parityOf = new Uint8Array(LDPC_M$1*LDPC_K$1);
   GENERATOR.forEach((row, m) => {
-    for (let k = 0; k < LDPC_K; k++) {
+    for (let k = 0; k < LDPC_K$1; k++) {
       const digit = parseInt(row[Math.floor(k/HEX_BITS)], HEX_BASE);
-      parityOf[m*LDPC_K + k] = digit >> (HEX_BITS - 1 - k % HEX_BITS) & 1;
+      parityOf[m*LDPC_K$1 + k] = digit >> (HEX_BITS - 1 - k % HEX_BITS) & 1;
     }
   });
 
@@ -1207,31 +1207,37 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   /** The CRC is linear: the check of a word is the XOR of these for its set bits. A
    * valid word has the check 0. */
-  const crcOf = new Uint16Array(LDPC_K);
-  for (let k = 0; k < LDPC_K; k++) {
+  const crcOf = new Uint16Array(LDPC_K$1);
+  for (let k = 0; k < LDPC_K$1; k++) {
     if (k < MSG_BITS) {
       const one = new Uint8Array(MSG_BITS);
       one[k] = 1;
       crcOf[k] = crc14(one);
-    } else crcOf[k] = 1 << (LDPC_K - 1 - k);
+    } else crcOf[k] = 1 << (LDPC_K$1 - 1 - k);
   }
 
   /** the codeword of 77 message bits */
   function encode$1(message) {
-    const word = new Uint8Array(LDPC_N$1);
+    const word = new Uint8Array(LDPC_N$2);
     const crc = crc14(message);
     for (let i = 0; i < MSG_BITS; i++) word[i] = message[i];
     for (let i = 0; i < CRC_BITS; i++) word[MSG_BITS + i] = crc >> (CRC_BITS - 1 - i) & 1;
-    for (let m = 0; m < LDPC_M; m++) {
+    for (let m = 0; m < LDPC_M$1; m++) {
       let sum = 0;
-      for (let k = 0; k < LDPC_K; k++) sum ^= word[k] & parityOf[m*LDPC_K + k];
-      word[LDPC_K + m] = sum;
+      for (let k = 0; k < LDPC_K$1; k++) sum ^= word[k] & parityOf[m*LDPC_K$1 + k];
+      word[LDPC_K$1 + m] = sum;
     }
     return word;
   }
 
   // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
   // bp.js -- belief propagation, the first and faster stage of the error correction.
+
+  // Constants of this file are faster than imported ones, which V8 reads from memory each time.
+  const {BIT_CHECKS, BP_MAX_ITER, BP_MIN_CHECKS, BP_MIN_ITER, BP_STALL, CHECK_BITS, LDPC_K, LDPC_M, LDPC_N: LDPC_N$1} = C;
+  const {TANH_LIMIT, TANH_P1, TANH_P3, TANH_P5, TANH_P7, TANH_P9, TANH_P11, TANH_P13, TANH_Q0, TANH_Q2, TANH_Q4, TANH_Q6} = C;
+  const {ATANH_LIMIT_1, ATANH_LIMIT_2, ATANH_LIMIT_3, ATANH_LIMIT_4, ATANH_MAX, ATANH_OFFSET_2, ATANH_OFFSET_3, ATANH_OFFSET_4,
+    ATANH_SLOPE_1, ATANH_SLOPE_2, ATANH_SLOPE_3, ATANH_SLOPE_4} = C;
 
   // Edge e = CHECK_BITS*m + t joins check m and its bit number t.
   const size = Uint8Array.from(CHECKS, bits => bits.length);
@@ -1327,17 +1333,17 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   // advances, so each triple turns up once. The result is the codeword with the smallest
   // weighted distance.
 
-  const WORDS = Math.ceil(LDPC_N$1/CODE_WORD_BITS);       // a codeword is a row of 6 words
-  const PARITY_WORD = LDPC_K >> CODE_WORD_SHIFT, PARITY_SHIFT = LDPC_K & CODE_WORD_MASK;           // where the parity bits start
+  const WORDS = Math.ceil(LDPC_N$2/CODE_WORD_BITS);       // a codeword is a row of 6 words
+  const PARITY_WORD = LDPC_K$1 >> CODE_WORD_SHIFT, PARITY_SHIFT = LDPC_K$1 & CODE_WORD_MASK;           // where the parity bits start
   const PARITY_MASK = -1 << PARITY_SHIFT;
   const HIGH_MASK = 2**(OSD_TEST_BITS - CODE_WORD_BITS) - 1, HASH_SIZE = 1 << OSD_HASH_BITS, HASH_MASK = HASH_SIZE - 1;
 
-  const g = new Int32Array(LDPC_K*WORDS);    // the generator matrix, one row per information bit
-  const weight = new Float64Array(LDPC_N$1), column = new Uint8Array(LDPC_N$1);
+  const g = new Int32Array(LDPC_K$1*WORDS);    // the generator matrix, one row per information bit
+  const weight = new Float64Array(LDPC_N$2), column = new Uint8Array(LDPC_N$2);
   const hard = new Int32Array(WORDS), start = new Int32Array(WORDS), best = new Int32Array(WORDS);
   const one = new Int32Array(WORDS), two = new Int32Array(WORDS), three = new Int32Array(WORDS);
-  const low = new Int32Array(LDPC_K), high = new Int32Array(LDPC_K), free = new Uint8Array(LDPC_K);
-  const head = new Uint16Array(HASH_SIZE), next = new Uint16Array(LDPC_K*LDPC_K/2);
+  const low = new Int32Array(LDPC_K$1), high = new Int32Array(LDPC_K$1), free = new Uint8Array(LDPC_K$1);
+  const head = new Uint16Array(HASH_SIZE), next = new Uint16Array(LDPC_K$1*LDPC_K$1/2);
   const pairA = new Uint8Array(next.length), pairB = new Uint8Array(next.length);
 
   function ones(x) {
@@ -1373,19 +1379,19 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
    * first 91 of them are the unit matrix */
   function reduce() {
     g.fill(0);
-    for (let c = 0; c < LDPC_N$1; c++) {
+    for (let c = 0; c < LDPC_N$2; c++) {
       const k = c >> CODE_WORD_SHIFT, bit = 1 << (c & CODE_WORD_MASK), from = column[c];
-      if (from < LDPC_K) g[from*WORDS + k] |= bit;
-      else for (let r = 0, p = (from - LDPC_K)*LDPC_K; r < LDPC_K; r++) if (parityOf[p + r]) g[r*WORDS + k] |= bit;
+      if (from < LDPC_K$1) g[from*WORDS + k] |= bit;
+      else for (let r = 0, p = (from - LDPC_K$1)*LDPC_K$1; r < LDPC_K$1; r++) if (parityOf[p + r]) g[r*WORDS + k] |= bit;
     }
-    for (let i = 0; i < LDPC_K; i++) {
+    for (let i = 0; i < LDPC_K$1; i++) {
       const pivot = i*WORDS, k = i >> CODE_WORD_SHIFT, bit = 1 << (i & CODE_WORD_MASK);
       if (!(g[pivot + k] & bit)) {           // swap in the next column that has this row
         let c = i + 1;
-        while (c < LDPC_K + OSD_PIVOT_EXTRA && !(g[pivot + (c >> CODE_WORD_SHIFT)] >>> (c & CODE_WORD_MASK) & 1)) c++;
-        if (c === LDPC_K + OSD_PIVOT_EXTRA) continue;
+        while (c < LDPC_K$1 + OSD_PIVOT_EXTRA && !(g[pivot + (c >> CODE_WORD_SHIFT)] >>> (c & CODE_WORD_MASK) & 1)) c++;
+        if (c === LDPC_K$1 + OSD_PIVOT_EXTRA) continue;
         const kc = c >> CODE_WORD_SHIFT, sc = c & CODE_WORD_MASK;
-        for (let r = 0; r < LDPC_K*WORDS; r += WORDS) {
+        for (let r = 0; r < LDPC_K$1*WORDS; r += WORDS) {
           const differ = (g[r + k] >>> (i & CODE_WORD_MASK) ^ g[r + kc] >>> sc) & 1;
           g[r + k] ^= differ << (i & CODE_WORD_MASK);
           g[r + kc] ^= differ << sc;
@@ -1393,7 +1399,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
         const t = column[i]; column[i] = column[c]; column[c] = t;
       }
       const p0 = g[pivot], p1 = g[pivot + 1], p2 = g[pivot + 2], p3 = g[pivot + 3], p4 = g[pivot + 4], p5 = g[pivot + 5];
-      for (let r = 0; r < LDPC_K*WORDS; r += WORDS) {
+      for (let r = 0; r < LDPC_K$1*WORDS; r += WORDS) {
         if (!(g[r + k] & bit) || r === pivot) continue;
         g[r] ^= p0; g[r + 1] ^= p1; g[r + 2] ^= p2; g[r + 3] ^= p3; g[r + 4] ^= p4; g[r + 5] ^= p5;
       }
@@ -1404,8 +1410,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
    * CRC is wrong, or 0 if there is nothing to decode. known[i] = 1: bit i is known and never
    * flipped. */
   function orderedStatistics(llr, known, word) {
-    const size = new Float64Array(LDPC_N$1);
-    for (let i = 0; i < LDPC_N$1; i++) {
+    const size = new Float64Array(LDPC_N$2);
+    for (let i = 0; i < LDPC_N$2; i++) {
       size[i] = Math.abs(llr[i]);
       if (!(size[i] <= LLR_LIMIT)) return 0;
     }
@@ -1413,14 +1419,14 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     reduce();
     hard.fill(0);
     let count = 0;                           // the bits that may be flipped
-    for (let i = 0; i < LDPC_N$1; i++) {
+    for (let i = 0; i < LDPC_N$2; i++) {
       weight[i] = size[column[i]];
       if (llr[column[i]] >= 0) hard[i >> CODE_WORD_SHIFT] |= 1 << (i & CODE_WORD_MASK);
-      if (i < LDPC_K && !(known && known[column[i]])) free[count++] = i;
+      if (i < LDPC_K$1 && !(known && known[column[i]])) free[count++] = i;
     }
     // no flips: where the codeword of the reliable bits differs from the hard decisions
     start.set(hard);
-    for (let r = 0; r < LDPC_K; r++) if (bitAt(hard, r)) addRow(start, start, r);
+    for (let r = 0; r < LDPC_K$1; r++) if (bitAt(hard, r)) addRow(start, start, r);
     best.set(start);
     let limit = distance(start, 0, 0, Infinity);
 
@@ -1467,8 +1473,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     }
     let errors = 0, crc = 0;
     for (let k = 0; k < WORDS; k++) errors += ones(best[k]);
-    for (let i = 0; i < LDPC_N$1; i++) word[column[i]] = bitAt(best, i) ^ bitAt(hard, i);
-    for (let i = 0; i < LDPC_K; i++) if (word[i]) crc ^= crcOf[i];
+    for (let i = 0; i < LDPC_N$2; i++) word[column[i]] = bitAt(best, i) ^ bitAt(hard, i);
+    for (let i = 0; i < LDPC_K$1; i++) if (word[i]) crc ^= crcOf[i];
     return crc ? -errors : errors;
   }
 
@@ -2823,7 +2829,9 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   function powerLeft(audio, at, first, last, freq, fix) {
     const half = fix ? TRIAL_FFT_FIX : TRIAL_FFT, fft = trialFft[half] ??= new FFT(half);
     amplitude(audio, at);
-    rest.fill(0);
+    // silence where the signal is outside the recording; after the signal it always is
+    rest.fill(0, 0, Math.min(Math.max(first - at, 0), SIGNAL_SAMPLES));
+    rest.fill(0, Math.min(Math.max(last - at, 0), SIGNAL_SAMPLES), SIGNAL_SAMPLES);
     removeFrom(audio, at, rest, 0, first, last);
     for (let i = 0; i < half; i++) { fft.inR[i] = rest[2*i]; fft.inI[i] = rest[2*i + 1]; }
     fft.run();
