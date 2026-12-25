@@ -8,7 +8,8 @@
 // With refineFix the last two stages are repeated. The second round starts again from the
 // decodes of the first stage, subtracts them with the corrected time refinement, and reports
 // only messages that the first round did not. The first round is not affected by it, so
-// nothing it decodes can be lost.
+// nothing it decodes can be lost. With extraDeep the first round has the corrected refinement
+// and the second round, at depth 3, the other one.
 import * as C from './constants.js';
 import {aprioriMessages, decodeCandidate} from './candidate.js';
 import {Band} from './band.js';
@@ -32,16 +33,17 @@ function toAudio(samples) {
 }
 
 function checked(options) {
-  const {depth = C.DEPTH_NORMAL, low = C.BAND_LOW, high = C.BAND_HIGH, qsoFreq = C.QSO_FREQ, refineFix = false,
+  const {depth = C.DEPTH_NORMAL, low = C.BAND_LOW, high = C.BAND_HIGH, qsoFreq = C.QSO_FREQ, extraDeep = false, refineFix = false,
     apriori = false, myCall = '', hisCall = '', qsoState = 0} = options;
   if (![C.DEPTH_FAST, C.DEPTH_NORMAL, C.DEPTH_DEEP].includes(depth)) throw new RangeError(`depth must be 1, 2 or 3, not ${depth}`);
+  if (extraDeep && depth < C.DEPTH_NORMAL) throw new RangeError('extraDeep needs depth 2 or 3');
   if (!(low <= high)) throw new RangeError(`the band from ${low} to ${high} Hz is empty`);
   if (!C.AP_TYPES[qsoState]) throw new RangeError(`qsoState must be 0 to ${C.AP_TYPES.length - 1}, not ${qsoState}`);
   let lowHz = low, highHz = high;          // keep clear of the edges of the filter
   const width = high - low;
   if (lowHz < C.BAND_LOW_LIMIT) { lowHz = C.BAND_LOW_LIMIT; if (width < C.BAND_MIN_WIDTH) highHz = lowHz + width; }
   if (highHz > C.BAND_HIGH_LIMIT) { highHz = C.BAND_HIGH_LIMIT; if (width < C.BAND_MIN_WIDTH) lowHz = highHz - width; }
-  return {depth, low: lowHz, high: highHz, qsoFreq, refineFix, apriori, myCall: myCall.toUpperCase(), hisCall: hisCall.toUpperCase(), qsoState};
+  return {depth, low: lowHz, high: highHz, qsoFreq, extraDeep, refineFix, apriori, myCall: myCall.toUpperCase(), hisCall: hisCall.toUpperCase(), qsoState};
 }
 
 export class Decoder {
@@ -65,7 +67,7 @@ export class Decoder {
   decode(samples, options = {}) {
     this.#samples = samples;
     this.#options = checked(options);
-    const {depth, refineFix, apriori, myCall, hisCall} = this.#options;
+    const {depth, extraDeep, refineFix, apriori, myCall, hisCall} = this.#options;
     for (const call of [myCall, hisCall]) if (call) this.calls.add(call);
     this.#apriori = apriori ? aprioriMessages(this.#options) : null;
     this.#messages = [];
@@ -75,12 +77,12 @@ export class Decoder {
     this.#band.reset();
     if (depth === C.DEPTH_FAST) this.#passes(C.PASSES_FAST, C.SYNCMIN_NORMAL, this.#apriori, 0);
     else {
-      this.#passes(C.PASSES_FULL, C.SYNCMIN_EARLY, null, 0);
+      this.#passes(C.PASSES_FULL, extraDeep ? C.SYNCMIN_TRACK : C.SYNCMIN_EARLY, null, 0);
       const early = this.#signals.length;
       this.#lastStages(early, false);
       // The second round would do nothing new if no signal of the first stage is refined.
-      const refined = depth === C.DEPTH_DEEP || this.#signals.slice(0, early).some(s => !isEarly(s));
-      if (refineFix && refined) this.#lastStages(early, true);
+      const refined = extraDeep || depth === C.DEPTH_DEEP || this.#signals.slice(0, early).some(s => !isEarly(s));
+      if ((refineFix || (extraDeep && depth === C.DEPTH_DEEP)) && refined) this.#lastStages(early, true);
     }
     const messages = this.#messages;
     this.#samples = this.#audio = this.#second = this.#signals = null;
@@ -88,23 +90,24 @@ export class Decoder {
   }
 
   /** the middle and the full stage; early: how many signals the first stage found */
-  #lastStages(early, fix) {
-    const {depth} = this.#options, deep = depth === C.DEPTH_DEEP, signals = this.#signals;
-    if (deep || !fix) {                    // at depth 2 this stage refines nothing, so it is the same in both rounds
+  #lastStages(early, secondRound) {
+    const {depth, extraDeep} = this.#options, deep = depth === C.DEPTH_DEEP, signals = this.#signals;
+    const fix = extraDeep ? !secondRound : secondRound, refine = extraDeep || deep;
+    if (refine || !secondRound) {          // else this stage refines nothing, so it is the same in both rounds
       this.#second = toAudio(this.#samples);
-      for (const s of signals.slice(0, early)) if (isEarly(s)) subtractSignal(this.#second, FIRST, LAST, s, deep, fix);
+      for (const s of signals.slice(0, early)) if (isEarly(s)) subtractSignal(this.#second, FIRST, LAST, s, refine, fix);
     }
     // continue from there, with the end as received
     this.#audio = toAudio(this.#samples);
     this.#audio.set(this.#second.subarray(0, FIRST + C.MIDDLE_SAMPLES));
     for (const s of signals.slice(0, early)) if (!isEarly(s)) subtractSignal(this.#audio, FIRST, LAST, s, true, fix);
-    this.#passes(C.PASSES_FULL, deep ? C.SYNCMIN_DEEP : C.SYNCMIN_NORMAL, this.#apriori, early, fix);
+    this.#passes(C.PASSES_FULL, extraDeep ? C.SYNCMIN_TRACK : deep ? C.SYNCMIN_DEEP : C.SYNCMIN_NORMAL, this.#apriori, early, secondRound);
   }
 
   /** Decodes and subtracts the signals in the audio. before: how many of the signals were
    * already known at the start of this round. */
   #passes(count, threshold, apriori, before, secondRound = false) {
-    const {depth, low, high, qsoFreq} = this.#options, band = this.#band, audio = this.#audio, signals = this.#signals;
+    const {depth, extraDeep, low, high, qsoFreq} = this.#options, band = this.#band, audio = this.#audio, signals = this.#signals;
     const lowBin = Math.max(Math.round(low/C.SPEC_DF), 1), highBin = Math.round(high/C.SPEC_DF);
     if (Math.round(C.SYNC_PERCENTILE*(highBin - lowBin + 1)) < 1) return;
     // the signals this round knows; those of the first round do not count as found again
@@ -121,9 +124,9 @@ export class Decoder {
       this.sync ??= {match, low: lowBin, threshold};
 
       // All candidates of a pass see the same audio. Their results are used afterwards.
-      const context = {depth: passDepth, calls: this.calls, apriori, qsoFreq}, results = [];
+      const context = {depth: passDepth, extraDeep, calls: this.calls, apriori, qsoFreq}, results = [];
       for (const candidate of candidates) {
-        if (band.wouldFail(candidate, passDepth)) continue;
+        if (band.wouldFail(candidate, passDepth, apriori !== null)) continue;
         const level = noise[Math.round(candidate.freq/C.SPEC_DF) - lowBin];
         const result = decodeCandidate(band.spectrum, candidate.freq, candidate.time, C.DB_PER_BEL**((level - C.BASE_REF_DB)/C.DB_PER_BEL), context);
         if (result.failed === undefined) results.push({...result, sync: candidate.sync});

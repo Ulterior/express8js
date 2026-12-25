@@ -5,7 +5,7 @@ import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import * as C from '../src/constants.js';
 import {Decoder, readWav, spectrogramPng, drawSpectrogram, SPECTROGRAM_DEFAULTS} from '../src/index.js';
 
-const USAGE = 'usage: express8js-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--refine-fix]';
+const USAGE = 'usage: express8js-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--extra-deep]';
 
 /** The number with a fixed number of decimals. An exact half goes to the even digit, as in
  * the C version; toFixed() rounds it up. */
@@ -44,9 +44,10 @@ function writePicture(file, samples, messages, sync, env) {
 
 function main(args, env) {
   const begin = performance.now(), words = [];
-  let picture = null, refineFix = false;
+  let picture = null, extraDeep = false, refineFix = false;
   for (const arg of args) {
-    if (arg === C.OPT_REFINE_FIX) refineFix = true;
+    if (arg === C.OPT_EXTRA_DEEP) extraDeep = true;
+    else if (arg === C.OPT_REFINE_FIX) refineFix = true;     // for command lines made for earlier versions
     else if (arg === C.OPT_PNG) picture = '';
     else if (arg.startsWith(C.OPT_PNG_FILE)) picture = arg.slice(C.OPT_PNG_FILE.length);
     else if (arg.startsWith(C.OPT_SHORT) && arg !== C.STD_STREAM) {
@@ -55,13 +56,17 @@ function main(args, env) {
     } else words.push(arg);
   }
   picture = env[C.ENV_SPECTROGRAM] ?? picture;
-  const [file, depth = String(C.DEPTH_FAST), callFile] = words;
+  const [file, depth = String(extraDeep ? C.DEPTH_NORMAL : C.DEPTH_FAST), callFile] = words;
   if (!file) {
     console.error(USAGE);
     return C.EXIT_USAGE;
   }
   if (!C.DEPTH_FORM.test(depth)) {
     console.error(`depth must be 1, 2 or 3, not ${depth}\n${USAGE}`);
+    return C.EXIT_USAGE;
+  }
+  if (extraDeep && Number(depth) < C.DEPTH_NORMAL) {
+    console.error(`${C.OPT_EXTRA_DEEP} needs depth 2 or 3\n${USAGE}`);
     return C.EXIT_USAGE;
   }
 
@@ -77,7 +82,7 @@ function main(args, env) {
 
   const decoder = new Decoder();
   if (callFile && existsSync(callFile)) decoder.calls.load(readFileSync(callFile, C.TEXT_CODING));
-  const messages = decoder.decode(samples, {depth: Number(depth), refineFix}).slice(0, C.MAX_RESULTS);
+  const messages = decoder.decode(samples, {depth: Number(depth), extraDeep, refineFix}).slice(0, C.MAX_RESULTS);
   const lines = messages.map((m, i) =>
     [file, i, m.message, fixed(m.sync, 1), m.snr, fixed(m.dt, 1), fixed(m.freq, 1), m.ap, fixed(m.quality, 2)].join(C.CSV_SEPARATOR));
   console.log([C.CSV_HEADER, ...lines].join('\n'));

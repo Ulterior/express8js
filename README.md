@@ -2,7 +2,11 @@
 
 express8js decodes 15-second FT8 recordings and makes FT8 signals, in plain JavaScript for
 Node.js and [browsers](#browser). There is nothing to compile, and it needs no other packages.
-A [demo page](#demo-page) decodes live from a receiver:
+A [demo page](#demo-page) decodes live from a receiver.
+
+**New in 1.1: [`--extra-deep`](#--extra-deep)** (`extraDeep` in the library) decodes signals that are
+about 1 dB weaker, and many more next to strong ones. In the 54 test recordings it finds 444 messages
+instead of 403. [Known callsigns](#known-callsigns-apriori) now help with many more signals, too.
 
 ![The demo page: a spectrogram with 22 decoded messages, and the list of the messages](browser/screenshot.png)
 
@@ -54,6 +58,12 @@ test/recordings/240822_182015.wav, 2, F5OYA/P RX3VF R-09, 22.4, -10, 1.1, 1031.2
 elapsed 0.560 s
 ```
 
+The `2` is the [depth](#depth). To find the most, add [`--extra-deep`](#--extra-deep):
+
+```sh
+node bin/decode.js test/recordings/240822_182015.wav 2 --extra-deep
+```
+
 `npm install -g express8js` installs the two programs as `express8js-decode` and
 `express8js-encode`.
 
@@ -94,7 +104,7 @@ filled up with silence, and a longer one is cut.
 | `depth` | 2 | 1, 2 or 3: how hard to search, see [Depth](#depth) |
 | `low`, `high` | 200, 4000 | Band to search in Hz, for the lowest tone of a signal, from 100 to 4910 |
 | `qsoFreq` | 1500 | Signals within 10 Hz of this frequency are tried first |
-| `refineFix` | `false` | Find a few more signals on busy bands, see [below](#--refine-fix) |
+| `extraDeep` | `false` | Decode weaker signals; takes longer and needs depth 2 or 3, see [below](#--extra-deep) |
 | `apriori` | `false` | Use what is known about your contact, see below |
 | `myCall`, `hisCall` | | Callsigns, for `apriori` |
 | `qsoState` | 0 | How far the contact has got, for `apriori` |
@@ -116,8 +126,8 @@ It returns an array of messages in the order they were decoded, at most 200:
 ### Known callsigns (`apriori`)
 
 When you wait for an answer, most of the next message is known already. With `apriori` the
-decoder uses that to find weaker signals near `qsoFreq`. In a test with 60 signals at
--22.5 dB, it decoded 30 instead of 2.
+decoder uses that to find weaker signals near `qsoFreq`. In a test with 240 signals at -22.5 dB
+it decoded 138 instead of 5, and together with `extraDeep` 215 instead of 94.
 
 ```js
 decoder.decode(samples, {apriori: true, myCall: 'LY1H', hisCall: 'K1ABC', qsoFreq: 1210, qsoState: 3});
@@ -145,7 +155,7 @@ decoder.decode(samples, {apriori: true, myCall: 'LY1H', hisCall: 'K1ABC', qsoFre
 
 - `encode` and `messageTones` throw a `MessageError` if FT8 cannot send the text exactly. Its
   `sent` is what a receiver would show.
-- Decoding takes a few tenths of a second, during which your program does nothing else. In a
+- Decoding takes a few tenths of a second, or about a second with `extraDeep` at depth 3, during which your program does nothing else. In a
   server or an interactive program, do it in a worker thread:
 
 ```js
@@ -229,17 +239,17 @@ That also updates `browser/express8js.js`.
 ## Decoder program
 
 ```
-express8js-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--refine-fix]
+express8js-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--extra-deep]
 ```
 
 | Argument | Default | Meaning |
 |---|---|---|
 | `<wav>` | required | Recording to decode: mono, 16-bit, 12000 samples per second |
-| `depth` | 1 | 1, 2 or 3: how hard to search |
+| `depth` | 1, or 2 with `--extra-deep` | 1, 2 or 3: how hard to search, see [Depth](#depth) |
 | `hashtable_file` | none | Remembers callsigns between runs, see [Hashed callsigns](#hashed-callsigns) |
 | `--png` | off | Draw a [spectrogram](#spectrogram) next to the WAV, with the extension `.png` |
 | `--png=FILE` | off | Draw it to `FILE` |
-| `--refine-fix` | off | Find a few more signals on busy bands |
+| `--extra-deep` | off | Decode weaker signals; takes longer, see [below](#--extra-deep) |
 
 The two `--` options can stand anywhere. The others go by position, so to give a callsign
 file you must also give the depth. **The default depth of the program is 1, that of the library
@@ -260,19 +270,49 @@ standard error.
 
 ### Depth
 
-| Depth | How it works | Decodes in the 54 test recordings |
-|---|---|---|
-| 1 | One stage, basic error correction | 343 |
-| 2 | Three stages, stronger error correction | 403 |
-| 3 | As 2, but also tries weaker candidates and harder error correction | 415 |
+| Depth | How it works | Decodes in the 54 test recordings | Time per recording |
+|---|---|---|---|
+| 1 | One stage, basic error correction | 343 | 116 ms |
+| 2 | Three stages, stronger error correction | 403 | 242 ms |
+| 3 | As 2, but also tries weaker candidates and harder error correction | 415 | 483 ms |
+| 2 `--extra-deep` | As 2, and follows the phase of the signals, see [below](#--extra-deep) | 444 | 575 ms |
+| 3 `--extra-deep` | As 3, follows the phase too, and searches one more round | 448 | 1094 ms |
 
-### `--refine-fix`
+The times are for a decoder that stays in memory, on the server described at the top.
 
-The original decoder has a small error in how it refines the start time of a signal. With this
-option the decoder first does its normal work and then repeats the later stages with the error
-corrected. New messages are added at the end of the list, and the normal results stay the same.
-It works at depth 2 and 3, takes about 40% longer and adds 1 message at depth 2 and 5 at depth 3
-in the 54 test recordings.
+### `--extra-deep`
+
+Decodes signals that are about 1 dB weaker, and many more next to strong ones, but takes
+2 to 2.5 times as long. The normal soft decisions compare tones within groups of up to 3
+symbols. With this option the decoder follows the phase and strength of a signal through
+all 79 symbols. It also refines the timing of the signals that it subtracts, and at depth 3
+it repeats the later stages once more, in another way, to find what is left.
+
+Synthetic signals at depth 2, each decoded with and without the option:
+
+| | Without | `--extra-deep` | Gain |
+|---|---|---|---|
+| Plain noise | 46.5% | 66.6% | +1.2 dB |
+| Slow fading | 73.3% | 81.0% | +1.1 dB |
+| Fast fading | 72.7% | 78.6% | +0.8 dB |
+| Drift up to ±2 Hz | 58.9% | 69.3% | +0.8 dB |
+| Noise pulses | 69.8% | 79.1% | +1.3 dB |
+| Next to a strong signal | 65.2% | 79.2% | – |
+| Busy band | 69.1% | 75.3% | – |
+
+- In the 54 test recordings it finds 41 more messages at depth 2 and 33 more at depth 3, and loses
+  none.
+- It works at depth 2 and 3. If you give no depth, the program uses depth 2.
+- It can lose a signal that the normal decoder finds, but that is rare: of 37,244 synthetic signals
+  it gained 4,085 and lost 36.
+- False decodes in 2,550 synthetic recordings: 9 at depth 2 instead of 3, and 13 at depth 3
+  instead of 9. In 6,000 recordings of noise alone there were none.
+- `--refine-fix` of earlier versions (`refineFix` in the library) still works by itself. It is the
+  last part of `--extra-deep` at depth 3.
+
+The synthetic signals were measured with the C version, which gives the same results in all 54 test
+recordings. Its [OPTIMIZATIONS.md](https://github.com/Ulterior/express8c/blob/main/OPTIMIZATIONS.md#extra-deep-decoding)
+has the method and all measurements.
 
 ### Hashed callsigns
 
@@ -365,7 +405,7 @@ node bin/decode.js one.wav
 
 The table at the top compares the versions. The program takes about 0.3 s more, for starting Node.js
 and for the first run of the code, which is always slower. A decoder that stays in memory uses about
-110 MB. If you need more speed, [express8c](https://github.com/Ulterior/express8c) is about 7 times
+170 MB. If you need more speed, [express8c](https://github.com/Ulterior/express8c) is about 7 times
 faster on one thread.
 
 ## Tests
@@ -376,7 +416,7 @@ npm test
 
 The tests decode the 54 recordings in `test/recordings` at depth 2 and 3 and compare them with the
 reference results in `test/expected`: those of the original express8 decoder at depth 2, and of its
-C version at depth 3. They also send every form of message through the encoder and back, and check
+C version at depth 3 and with `--extra-deep`. They also send every form of message through the encoder and back, and check
 the programs, and the built files if there are any. Tested with Node.js 18, 20 and 22.
 
 `src/constants.js` holds the constants: protocol values, decoder settings, message fields and exit
@@ -389,7 +429,7 @@ codes.
 | `expected 12000 Hz, got 48000` | Convert the recording. For a file from the encoder, use `-r 12000`. |
 | `need mono 16-bit PCM` | Convert the recording. For `multift8`, use `-c`. |
 | `not a WAV file` | The file is in another format, such as MP3 or FLAC. Convert it. |
-| No messages, no error | Check that the recording starts on the slot boundary. Look at the signals with `--png`, and try depth 2 or 3. |
+| No messages, no error | Check that the recording starts on the slot boundary. Look at the signals with `--png`, and try depth 2 or 3, or `--extra-deep`. |
 | `<...>` in messages | Use a [callsign file](#hashed-callsigns), or keep the `Decoder`. |
 | `file ... already exists, not overwriting` | Delete the file or choose another name. |
 | `cannot encode message` | Shorten the message or use a standard form. |

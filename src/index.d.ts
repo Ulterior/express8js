@@ -11,7 +11,9 @@ export interface DecodeOptions {
   high?: number;
   /** candidates within 10 Hz of this frequency are tried first; default 1500 */
   qsoFreq?: number;
-  /** repeat the last stages with a corrected time refinement, which only adds messages; default false */
+  /** decode weaker signals; takes longer, needs depth 2 or 3; default false */
+  extraDeep?: boolean;
+  /** repeat the last stages with a corrected time refinement, which only adds messages; part of extraDeep at depth 3; default false */
   refineFix?: boolean;
   /** use what is known about the contact to decode weaker signals; default false */
   apriori?: boolean;

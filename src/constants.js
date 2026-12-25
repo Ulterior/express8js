@@ -113,6 +113,7 @@ export const QSO_NEAR = 10;                //   ... with everything this near to
 export const SYNCMIN_EARLY = 2.0;          // threshold for candidates
 export const SYNCMIN_NORMAL = 1.6;
 export const SYNCMIN_DEEP = 1.3;
+export const SYNCMIN_TRACK = 1.3;          // with the channel tracker
 export const SYNC_LAG_MAX = 62;
 export const SYNC_LAG_NEAR = 10;
 export const SYNC_LAG_START = 12;          // lag 0 is a start 0.5 s into the slot
@@ -159,13 +160,52 @@ export const BP_MAX_ITER = 30;
 export const BP_STALL = 5;                 // give up after this many rounds without gain
 export const BP_MIN_ITER = 10;             //   ... but not before this one
 export const BP_MIN_CHECKS = 15;           //   ... nor with so few checks unsatisfied
+export const BP_LEARNT = 6;                // the round that tells the channel tracker what it has learnt. If it does not
+                                           // converge, later ones are chaotic: rounding would change the messages
 
 // ordered-statistics decoding
 export const OSD_TRIES_DEEP = 2;           // sets of soft bits tried at depth 3
+export const OSD_MAX_TRIES = 3;            //   ... and with the channel tracker, too
 export const OSD_PIVOT_EXTRA = 20;         // columns past LDPC_K searched for a pivot
 export const OSD_TEST_BITS = 40;           // parity bits looked at first ...
 export const OSD_MAX_ERRORS = 12;          //   ... and the most errors allowed in them
 export const OSD_HASH_BITS = 14;           // parity bits hashed to find triples
+
+// channel tracker, see track.js. The gain of the channel is one of TRACK_LEVELS amplitudes and
+// TRACK_PHASES phases.
+export const TRACK_LLR = LLR_SETS;         // number of its set of soft bits
+export const TRACK_PHASES = 16;
+export const TRACK_LEVELS = 3;
+export const TRACK_OFFSET = 0.2;           // one frequency offset: radians per symbol, 0.2 Hz
+// models of the channel. step: how much the phase wanders per symbol, standard deviation; stay: probability
+// that the amplitude stays; offsets: frequency offsets each way
+export const TRACK_FAST = {step: 0.8, stay: 0.5, offsets: 0};      // fast fading
+export const TRACK_SLOW = {step: 0.4, stay: 0.7, offsets: 1};      // slow fading
+export const TRACK_LOOSE = {step: 3.0, stay: 0.5, offsets: 0};     // the phase says next to nothing
+export const TRACK_STEADY = {step: 0.2, stay: 1, offsets: 5};      // no fading
+export const TRACK_TAP_MIN = 1e-4;         // less likely steps are left out
+export const TRACK_ROUNDS = 2;             // rounds with what the error correction has learnt ...
+export const TRACK_FEEDBACK = 0.8;         //   ... and the share of it that is used
+export const TRACK_FEEDBACK_MAX = 8;
+export const TRACK_KNOWN = 20;             // log-likelihood ratio of a bit that is known a priori
+export const TRACK_OSD_TRIES = 2;
+export const TRACK_UNLIKELY = 5;           // models this much (e^5) less likely than the best are left out
+export const TRACK_SNR_MIN = 0.5;          // signal to noise in a tone is taken as at least this ...
+export const TRACK_SNR_MAX = 40;           //   ... and at most this
+export const TRACK_LOG_MIN = -80;          // logarithm of the least likelihood of a symbol: one that is hit by something else
+                                           // must not rule out the right tones
+export const TRACK_PULSE = 2.2;            // a symbol with this many times the usual noise was hit by a pulse
+export const TRACK_WEAK_TONES = 6.4;       // mean noise of the tones but the strongest, in units of one tone
+export const TRACK_TONE_NOISE_MIN = 0.8;   // least noise of one tone, relative to the mean
+// what a candidate has to reach: log of its probability against noise alone
+export const TRACK_QUICK = 15;             // in the quick test
+export const TRACK_FIRST = 12;             // with the first model
+export const TRACK_ALL = 25;               // with all models
+// a message with many errors has to explain the recording better than chance, less a margin, as no
+// model of the channel is exact: this much, and this share of the evidence for a signal
+export const TRACK_CHECK_ERRORS = 24;
+export const TRACK_CHECK_SLACK = 10;
+export const TRACK_CHECK_SHARE = 0.01;
 
 // a-priori decoding: the types of known message
 export const AP_CQ = 1;                    // CQ ??? ???
@@ -173,10 +213,11 @@ export const AP_MYCALL = 2;                // MyCall ??? ???
 export const AP_BOTH_CALLS = 3;            // MyCall DxCall ???
 export const AP_RRR = 4;                   // MyCall DxCall RRR
 export const AP_73 = 5;
-export const AP_RR73 = 6;
+export const AP_RR73 = 6;                  // sent as a locator, as most programs do
+export const AP_RR73_REPORT = 7;           // sent as a report, as WSJT-X does from version 3.3 on; counts as AP_RR73
 export const AP_TYPES = [                  // tried in each QSO state
   [AP_CQ, AP_MYCALL], [AP_MYCALL, AP_BOTH_CALLS], [AP_MYCALL, AP_BOTH_CALLS],
-  [AP_BOTH_CALLS, AP_RRR, AP_73, AP_RR73], [AP_BOTH_CALLS, AP_RRR, AP_73, AP_RR73],
+  [AP_BOTH_CALLS, AP_RRR, AP_73, AP_RR73, AP_RR73_REPORT], [AP_BOTH_CALLS, AP_RRR, AP_73, AP_RR73, AP_RR73_REPORT],
   [AP_BOTH_CALLS, AP_CQ, AP_MYCALL]];
 export const AP_WIDTH = 75;                // Hz around the QSO frequency
 export const AP_LLR_GAIN = 1.01;
@@ -399,6 +440,7 @@ export const MS_PER_S = 1000;
 export const OPT_PNG = '--png';
 export const OPT_PNG_FILE = '--png=';
 export const OPT_REFINE_FIX = '--refine-fix';
+export const OPT_EXTRA_DEEP = '--extra-deep';
 export const DEPTH_FORM = /^[1-3]$/;
 export const EXT_WAV_FORM = /(.)\.wav$/i;
 export const EXT_PNG = '.png';
@@ -568,6 +610,8 @@ export const BITS_BYTES = 0x01010101;
 
 export const DB_PER_BEL = 10;              // dB = 10 log10(ratio)
 export const PERCENT = 100;
+export const TINY = 1e-37;                 // a probability that is as good as 0, but has a logarithm
+export const TINY_PRODUCT = 1e-200;        // products of probabilities go into a logarithm below this
 
 // tanh x = x (P1 + P3 x^2 + ... + P13 x^12)/(Q0 + Q2 x^2 + Q4 x^4 + Q6 x^6) for |x| <= TANH_LIMIT;
 // beyond it tanh is 1 to float accuracy

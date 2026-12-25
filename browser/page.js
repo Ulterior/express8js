@@ -37,7 +37,7 @@ function setStatus(text, error = false) {
 /** Runs in the worker. Messages to it:
  *   {type: 'calls', text}                     callsigns from an earlier visit
  *   {type: 'live', slot, samples, settings}   draw a slot that is not complete yet
- *   {type: 'decode', slot, samples, depth, settings}
+ *   {type: 'decode', slot, samples, options, settings}   options for the decoder
  * It answers with {type, slot, picture} and, for 'decode', messages, time and calls. */
 function workerMain(express8js) {
   const decoder = new express8js.Decoder();
@@ -53,7 +53,7 @@ function workerMain(express8js) {
     });
   }
 
-  self.onmessage = ({data: {type, slot, samples, depth, settings, text}}) => {
+  self.onmessage = ({data: {type, slot, samples, options, settings, text}}) => {
     if (type === 'calls') { decoder.calls.load(text); return; }
     const answer = {type, slot};
     try {
@@ -62,7 +62,7 @@ function workerMain(express8js) {
         answer.picture = express8js.drawSpectrogram(samples, [], null, {...settings, noise: known});
       } else {
         const begin = performance.now();
-        answer.messages = decoder.decode(samples, {depth});
+        answer.messages = decoder.decode(samples, options);
         answer.time = performance.now() - begin;
         answer.picture = express8js.drawSpectrogram(samples, [], decoder.sync, settings);
         answer.calls = decoder.calls.toString();
@@ -90,7 +90,8 @@ function requestDecode(slot, samples) {
     return;
   }
   decoding++;
-  worker.postMessage({type: 'decode', slot, samples, depth: Number($('depth').value), settings: picture()});
+  const depth = $('depth').value, options = {depth: parseInt(depth), extraDeep: depth.endsWith('x')};
+  worker.postMessage({type: 'decode', slot, samples, options, settings: picture()});
 }
 function requestLive(slot, samples) {
   if (drawing || decoding) return;

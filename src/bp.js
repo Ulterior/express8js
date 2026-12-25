@@ -5,7 +5,7 @@ import {CHECKS} from './ldpc-tables.js';
 import {crcOf} from './ldpc.js';
 
 // Constants of this file are faster than imported ones, which V8 reads from memory each time.
-const {BIT_CHECKS, BP_MAX_ITER, BP_MIN_CHECKS, BP_MIN_ITER, BP_STALL, CHECK_BITS, LDPC_K, LDPC_M, LDPC_N} = C;
+const {BIT_CHECKS, BP_LEARNT, BP_MAX_ITER, BP_MIN_CHECKS, BP_MIN_ITER, BP_STALL, CHECK_BITS, LDPC_K, LDPC_M, LDPC_N} = C;
 const {TANH_LIMIT, TANH_P1, TANH_P3, TANH_P5, TANH_P7, TANH_P9, TANH_P11, TANH_P13, TANH_Q0, TANH_Q2, TANH_Q4, TANH_Q6} = C;
 const {ATANH_LIMIT_1, ATANH_LIMIT_2, ATANH_LIMIT_3, ATANH_LIMIT_4, ATANH_MAX, ATANH_OFFSET_2, ATANH_OFFSET_3, ATANH_OFFSET_4,
   ATANH_SLOPE_1, ATANH_SLOPE_2, ATANH_SLOPE_3, ATANH_SLOPE_4} = C;
@@ -48,8 +48,9 @@ const toCheck = new Float64Array(LDPC_M*CHECK_BITS), toBit = new Float64Array(LD
 const z = new Float64Array(LDPC_N), total = new Float64Array(LDPC_N), right = new Float64Array(CHECK_BITS + 1);
 
 /** Returns true if it finds a valid codeword, which it writes to word. known[i] = 1: bit i
- * is known. saved: gets the running sums after each of the first rounds. */
-export function beliefPropagation(llr, known, saved, word) {
+ * is known. saved: gets the running sums after each of the first rounds; learnt, if not null, the
+ * soft bits of round BP_LEARNT. */
+export function beliefPropagation(llr, known, saved, word, learnt) {
   let stalled = 0, before = 0;
   toBit.fill(0);
   total.fill(0);
@@ -59,6 +60,7 @@ export function beliefPropagation(llr, known, saved, word) {
       total[i] += z[i];
     }
     if (round > 0 && round <= saved.length) saved[round - 1].set(total);
+    if (learnt && round === BP_LEARNT) learnt.set(z);
 
     let failed = 0;
     for (let m = 0, e = 0; m < LDPC_M; m++, e += CHECK_BITS) {

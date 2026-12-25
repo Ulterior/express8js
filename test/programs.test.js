@@ -46,6 +46,7 @@ test('exit codes', () => {
   writeFileSync(file('long.txt'), 'CQ G0ABC IO91\n' + 'X'.repeat(38));
   const cases = [
     ['decode', [], 2], ['decode', ['--nonsense', 'x.wav'], 2], ['decode', [file('text.wav'), '4'], 2], ['decode', [file('text.wav')], 1],
+    ['decode', [file('text.wav'), '1', '--extra-deep'], 2],
     ['decode', [file('missing.wav')], 1], ['encode', [], 2], ['encode', ['nonsense'], 2], ['encode', ['--help'], 0],
     ['encode', ['ft8', '--help'], 0], ['encode', ['ft8', file('x.wav')], 1], ['encode', ['ft8', '-r', '8000', file('x.wav'), 'CQ G0ABC IO91'], 1],
     ['encode', ['ft8', '-b', 'high', file('x.wav'), 'CQ G0ABC IO91'], 1], ['encode', ['ft8', file('text.wav'), 'CQ G0ABC IO91'], 1],

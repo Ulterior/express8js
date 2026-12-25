@@ -55,8 +55,10 @@ function distance(w, first, sum, limit) {
 }
 
 /** the generator matrix with its columns in decreasing reliability, reduced so that the
- * first 91 of them are the unit matrix */
+ * first 91 of them are the unit matrix. Returns false if there are not enough independent
+ * columns for that. */
 function reduce() {
+  let regular = true;
   g.fill(0);
   for (let c = 0; c < LDPC_N; c++) {
     const k = c >> CODE_WORD_SHIFT, bit = 1 << (c & CODE_WORD_MASK), from = column[c];
@@ -68,7 +70,7 @@ function reduce() {
     if (!(g[pivot + k] & bit)) {           // swap in the next column that has this row
       let c = i + 1;
       while (c < LDPC_K + OSD_PIVOT_EXTRA && !(g[pivot + (c >> CODE_WORD_SHIFT)] >>> (c & CODE_WORD_MASK) & 1)) c++;
-      if (c === LDPC_K + OSD_PIVOT_EXTRA) continue;
+      if (c === LDPC_K + OSD_PIVOT_EXTRA) { regular = false; continue; }
       const kc = c >> CODE_WORD_SHIFT, sc = c & CODE_WORD_MASK;
       for (let r = 0; r < LDPC_K*WORDS; r += WORDS) {
         const differ = (g[r + k] >>> (i & CODE_WORD_MASK) ^ g[r + kc] >>> sc) & 1;
@@ -83,6 +85,7 @@ function reduce() {
       g[r] ^= p0; g[r + 1] ^= p1; g[r + 2] ^= p2; g[r + 3] ^= p3; g[r + 4] ^= p4; g[r + 5] ^= p5;
     }
   }
+  return regular;
 }
 
 /** Writes the best codeword to word. Returns its number of hard errors, negative if its
@@ -95,7 +98,7 @@ export function orderedStatistics(llr, known, word) {
     if (!(size[i] <= LLR_LIMIT)) return 0;
   }
   column.set(Array.from(size.keys()).sort((a, b) => size[b] - size[a] || b - a));
-  reduce();
+  const regular = reduce();
   hard.fill(0);
   let count = 0;                           // the bits that may be flipped
   for (let i = 0; i < LDPC_N; i++) {
@@ -119,14 +122,14 @@ export function orderedStatistics(llr, known, word) {
     addRow(one, start, a);
     const x = lowBits(one), y = highBits(one);
     if (ones(x) + ones(y) + 1 <= OSD_MAX_ERRORS) {
-      const d = distance(one, PARITY_WORD, weight[a], limit);
+      const d = regular ? distance(one, PARITY_WORD, weight[a], limit) : distance(one, 0, 0, limit);
       if (d < limit) { limit = d; best.set(one); }
     }
     for (let j = i - 1; j >= 0; j--) {
       if (ones(x ^ low[j]) + ones(y ^ high[j]) + 2 > OSD_MAX_ERRORS) continue;
       const b = free[j];
       addRow(two, one, b);
-      const d = distance(two, PARITY_WORD, weight[a] + (bitAt(two, b) ? weight[b] : 0), limit);
+      const d = regular ? distance(two, PARITY_WORD, weight[a] + (bitAt(two, b) ? weight[b] : 0), limit) : distance(two, 0, 0, limit);
       if (d < limit) { limit = d; best.set(two); }
     }
   }

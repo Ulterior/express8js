@@ -1,4 +1,4 @@
-/*! express8js 1.0.1, FT8 decoder and encoder. Copyright (C) 2026 Leo, LY1H. License: GPL-3.0-only.
+/*! express8js 1.1.0, FT8 decoder and encoder. Copyright (C) 2026 Leo, LY1H. License: GPL-3.0-only.
  * Source code, license and credits: https://github.com/Ulterior/express8js */
 var createExpress8js = () => {
 var library = (function (exports) {
@@ -10,7 +10,7 @@ var library = (function (exports) {
   // ==== 1  FT8 protocol ========================================================
 
   // LDPC (174,91) code
-  const LDPC_N$2 = 174;                 // bits of a codeword
+  const LDPC_N$3 = 174;                 // bits of a codeword
   const LDPC_K$1 = 91;                  // information bits: MSG_BITS + CRC_BITS
   const LDPC_M$1 = 83;                  // parity bits
   const BIT_CHECKS$1 = 3;               // parity checks of each bit
@@ -21,16 +21,16 @@ var library = (function (exports) {
   const CRC_INPUT_BITS = 82;          // the message and 5 zeros
 
   // the 79 symbols: Costas 7, data 29, Costas 7, data 29, Costas 7
-  const SYMBOLS$1 = 79;
-  const DATA_SYMBOLS$1 = 58;
-  const COSTAS$1 = [3, 1, 4, 0, 6, 5, 2];
-  const COSTAS_LEN$1 = 7;
-  const COSTAS_ARRAYS$1 = 3;
-  const COSTAS_STEP$1 = 36;             // symbols from one Costas array to the next
+  const SYMBOLS$2 = 79;
+  const DATA_SYMBOLS$2 = 58;
+  const COSTAS$2 = [3, 1, 4, 0, 6, 5, 2];
+  const COSTAS_LEN$2 = 7;
+  const COSTAS_ARRAYS$2 = 3;
+  const COSTAS_STEP$2 = 36;             // symbols from one Costas array to the next
 
   // 8-FSK with Gaussian shaping
-  const TONES$1 = 8;
-  const SYMBOL_BITS$1 = 3;              // bits per data symbol
+  const TONES$2 = 8;
+  const SYMBOL_BITS$2 = 3;              // bits per data symbol
   const GRAY_MAP = [0, 1, 3, 2, 5, 6, 4, 7];
   const BAUD = 6.25;                  // symbols per second, and Hz between tones
   const GFSK_BT = 2.0;                // bandwidth-time product of the pulse
@@ -40,11 +40,11 @@ var library = (function (exports) {
 
   // ==== 2  audio and transforms ================================================
 
-  const TWO_PI$1 = 2*Math.PI;
+  const TWO_PI$2 = 2*Math.PI;
   const SAMPLE_RATE = 12000;
   const SLOT_SAMPLES = 180000;        // 15 s
   const SYMBOL_SAMPLES = 1920;        // SAMPLE_RATE/BAUD
-  const SIGNAL_SAMPLES = SYMBOLS$1*SYMBOL_SAMPLES;
+  const SIGNAL_SAMPLES = SYMBOLS$2*SYMBOL_SAMPLES;
 
   // candidates are demodulated at 200 samples per second
   const DOWN = 60;                    // SAMPLE_RATE/200
@@ -119,6 +119,7 @@ var library = (function (exports) {
   const SYNCMIN_EARLY = 2.0;          // threshold for candidates
   const SYNCMIN_NORMAL = 1.6;
   const SYNCMIN_DEEP = 1.3;
+  const SYNCMIN_TRACK = 1.3;          // with the channel tracker
   const SYNC_LAG_MAX = 62;
   const SYNC_LAG_NEAR = 10;
   const SYNC_LAG_START = 12;          // lag 0 is a start 0.5 s into the slot
@@ -141,7 +142,7 @@ var library = (function (exports) {
   const LLR_SCALE = 2.83;
   const LLR_LIMIT = 3.0e38;           // anything larger is no number
   const MAX_HARD_ERRORS = 36;
-  const SNR_MIN = -24;                // dB
+  const SNR_MIN$1 = -24;                // dB
   const SNR_BANDWIDTH_DB = 27;        // from a tone's bandwidth to 2500 Hz
   const SNR_NOISE_SCALE = 3.0e6;
   const SNR_RATIO_MIN = 0.1;          // below this ...
@@ -165,13 +166,51 @@ var library = (function (exports) {
   const BP_STALL$1 = 5;                 // give up after this many rounds without gain
   const BP_MIN_ITER$1 = 10;             //   ... but not before this one
   const BP_MIN_CHECKS$1 = 15;           //   ... nor with so few checks unsatisfied
+  const BP_LEARNT$1 = 6;                // the round that tells the channel tracker what it has learnt. If it does not
+                                             // converge, later ones are chaotic: rounding would change the messages
 
   // ordered-statistics decoding
   const OSD_TRIES_DEEP = 2;           // sets of soft bits tried at depth 3
+  const OSD_MAX_TRIES = 3;            //   ... and with the channel tracker, too
   const OSD_PIVOT_EXTRA = 20;         // columns past LDPC_K searched for a pivot
   const OSD_TEST_BITS = 40;           // parity bits looked at first ...
   const OSD_MAX_ERRORS = 12;          //   ... and the most errors allowed in them
   const OSD_HASH_BITS = 14;           // parity bits hashed to find triples
+
+  // channel tracker, see track.js. The gain of the channel is one of TRACK_LEVELS amplitudes and
+  // TRACK_PHASES phases.
+  const TRACK_LLR = LLR_SETS;         // number of its set of soft bits
+  const TRACK_PHASES = 16;
+  const TRACK_LEVELS = 3;
+  const TRACK_OFFSET = 0.2;           // one frequency offset: radians per symbol, 0.2 Hz
+  // models of the channel. step: how much the phase wanders per symbol, standard deviation; stay: probability
+  // that the amplitude stays; offsets: frequency offsets each way
+  const TRACK_FAST = {step: 0.8, stay: 0.5, offsets: 0};      // fast fading
+  const TRACK_SLOW = {step: 0.4, stay: 0.7, offsets: 1};      // slow fading
+  const TRACK_LOOSE = {step: 3.0, stay: 0.5, offsets: 0};     // the phase says next to nothing
+  const TRACK_STEADY = {step: 0.2, stay: 1, offsets: 5};      // no fading
+  const TRACK_TAP_MIN = 1e-4;         // less likely steps are left out
+  const TRACK_ROUNDS = 2;             // rounds with what the error correction has learnt ...
+  const TRACK_FEEDBACK = 0.8;         //   ... and the share of it that is used
+  const TRACK_FEEDBACK_MAX = 8;
+  const TRACK_KNOWN = 20;             // log-likelihood ratio of a bit that is known a priori
+  const TRACK_OSD_TRIES = 2;
+  const TRACK_UNLIKELY = 5;           // models this much (e^5) less likely than the best are left out
+  const TRACK_SNR_MIN = 0.5;          // signal to noise in a tone is taken as at least this ...
+  const TRACK_SNR_MAX = 40;           //   ... and at most this
+  const TRACK_LOG_MIN = -80;          // logarithm of the least likelihood of a symbol: one that is hit by something else
+                                             // must not rule out the right tones
+  const TRACK_PULSE = 2.2;            // a symbol with this many times the usual noise was hit by a pulse
+  const TRACK_WEAK_TONES = 6.4;       // mean noise of the tones but the strongest, in units of one tone
+  const TRACK_TONE_NOISE_MIN = 0.8;   // least noise of one tone, relative to the mean
+  // what a candidate has to reach: log of its probability against noise alone
+  const TRACK_QUICK = 15;             // in the quick test
+  const TRACK_FIRST = 12;             // with the first model
+  const TRACK_ALL = 25;               // with all models
+  // a message with many errors has to explain the recording better than chance, less a margin, as no
+  // model of the channel is exact: this much, and this share of the evidence for a signal
+  const TRACK_CHECK_ERRORS = 24;
+  const TRACK_CHECK_SHARE = 0.01;
 
   // a-priori decoding: the types of known message
   const AP_CQ = 1;                    // CQ ??? ???
@@ -179,10 +218,11 @@ var library = (function (exports) {
   const AP_BOTH_CALLS = 3;            // MyCall DxCall ???
   const AP_RRR = 4;                   // MyCall DxCall RRR
   const AP_73 = 5;
-  const AP_RR73 = 6;
+  const AP_RR73 = 6;                  // sent as a locator, as most programs do
+  const AP_RR73_REPORT = 7;           // sent as a report, as WSJT-X does from version 3.3 on; counts as AP_RR73
   const AP_TYPES = [                  // tried in each QSO state
     [AP_CQ, AP_MYCALL], [AP_MYCALL, AP_BOTH_CALLS], [AP_MYCALL, AP_BOTH_CALLS],
-    [AP_BOTH_CALLS, AP_RRR, AP_73, AP_RR73], [AP_BOTH_CALLS, AP_RRR, AP_73, AP_RR73],
+    [AP_BOTH_CALLS, AP_RRR, AP_73, AP_RR73, AP_RR73_REPORT], [AP_BOTH_CALLS, AP_RRR, AP_73, AP_RR73, AP_RR73_REPORT],
     [AP_BOTH_CALLS, AP_CQ, AP_MYCALL]];
   const AP_WIDTH = 75;                // Hz around the QSO frequency
   const AP_LLR_GAIN = 1.01;
@@ -483,6 +523,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   const DB_PER_BEL = 10;              // dB = 10 log10(ratio)
   const PERCENT = 100;
+  const TINY$1 = 1e-37;                 // a probability that is as good as 0, but has a logarithm
+  const TINY_PRODUCT$1 = 1e-200;        // products of probabilities go into a logarithm below this
 
   // tanh x = x (P1 + P3 x^2 + ... + P13 x^12)/(Q0 + Q2 x^2 + Q4 x^4 + Q6 x^6) for |x| <= TANH_LIMIT;
   // beyond it tanh is 1 to float accuracy
@@ -531,6 +573,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     AP_LLR_GAIN: AP_LLR_GAIN,
     AP_MYCALL: AP_MYCALL,
     AP_RR73: AP_RR73,
+    AP_RR73_REPORT: AP_RR73_REPORT,
     AP_RRR: AP_RRR,
     AP_TYPES: AP_TYPES,
     AP_WIDTH: AP_WIDTH,
@@ -578,6 +621,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     BITS_NIBBLES: BITS_NIBBLES,
     BITS_PAIRS: BITS_PAIRS,
     BIT_CHECKS: BIT_CHECKS$1,
+    BP_LEARNT: BP_LEARNT$1,
     BP_MAX_ITER: BP_MAX_ITER$1,
     BP_MIN_CHECKS: BP_MIN_CHECKS$1,
     BP_MIN_ITER: BP_MIN_ITER$1,
@@ -606,10 +650,10 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     COL_TEXT_BACK: COL_TEXT_BACK,
     COL_THRESHOLD: COL_THRESHOLD,
     COL_TICK: COL_TICK,
-    COSTAS: COSTAS$1,
-    COSTAS_ARRAYS: COSTAS_ARRAYS$1,
-    COSTAS_LEN: COSTAS_LEN$1,
-    COSTAS_STEP: COSTAS_STEP$1,
+    COSTAS: COSTAS$2,
+    COSTAS_ARRAYS: COSTAS_ARRAYS$2,
+    COSTAS_LEN: COSTAS_LEN$2,
+    COSTAS_STEP: COSTAS_STEP$2,
     CQ_ABC_FORM: CQ_ABC_FORM,
     CQ_ABC_LEN: CQ_ABC_LEN,
     CQ_NUM_DIGITS: CQ_NUM_DIGITS,
@@ -618,7 +662,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     CRC_INPUT_BITS: CRC_INPUT_BITS,
     CRC_POLYNOMIAL: CRC_POLYNOMIAL,
     DARKEST_DB: DARKEST_DB,
-    DATA_SYMBOLS: DATA_SYMBOLS$1,
+    DATA_SYMBOLS: DATA_SYMBOLS$2,
     DB_PER_BEL: DB_PER_BEL,
     DEPTH_DEEP: DEPTH_DEEP,
     DEPTH_FAST: DEPTH_FAST,
@@ -692,7 +736,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     LABEL_STEP: LABEL_STEP,
     LDPC_K: LDPC_K$1,
     LDPC_M: LDPC_M$1,
-    LDPC_N: LDPC_N$2,
+    LDPC_N: LDPC_N$3,
     LETTER_BASE: LETTER_BASE,
     LLR_LIMIT: LLR_LIMIT,
     LLR_SCALE: LLR_SCALE,
@@ -731,6 +775,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     NUTTALL: NUTTALL,
     OSD_HASH_BITS: OSD_HASH_BITS,
     OSD_MAX_ERRORS: OSD_MAX_ERRORS,
+    OSD_MAX_TRIES: OSD_MAX_TRIES,
     OSD_PIVOT_EXTRA: OSD_PIVOT_EXTRA,
     OSD_TEST_BITS: OSD_TEST_BITS,
     OSD_TRIES_DEEP: OSD_TRIES_DEEP,
@@ -796,7 +841,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     SILENT_ROW: SILENT_ROW,
     SLOT_SAMPLES: SLOT_SAMPLES,
     SNR_BANDWIDTH_DB: SNR_BANDWIDTH_DB,
-    SNR_MIN: SNR_MIN,
+    SNR_MIN: SNR_MIN$1,
     SNR_NOISE_SCALE: SNR_NOISE_SCALE,
     SNR_RATIO_FLOOR: SNR_RATIO_FLOOR,
     SNR_RATIO_MIN: SNR_RATIO_MIN,
@@ -814,13 +859,14 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     SUB_BLOCKS: SUB_BLOCKS,
     SUFFIX_P: SUFFIX_P,
     SUFFIX_R: SUFFIX_R,
-    SYMBOLS: SYMBOLS$1,
-    SYMBOL_BITS: SYMBOL_BITS$1,
+    SYMBOLS: SYMBOLS$2,
+    SYMBOL_BITS: SYMBOL_BITS$2,
     SYMBOL_SAMPLES: SYMBOL_SAMPLES,
     SYMBOL_STEPS: SYMBOL_STEPS,
     SYNCMIN_DEEP: SYNCMIN_DEEP,
     SYNCMIN_EARLY: SYNCMIN_EARLY,
     SYNCMIN_NORMAL: SYNCMIN_NORMAL,
+    SYNCMIN_TRACK: SYNCMIN_TRACK,
     SYNC_DASH: SYNC_DASH,
     SYNC_DIM: SYNC_DIM,
     SYNC_HEIGHT: SYNC_HEIGHT,
@@ -859,7 +905,9 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     TICK_LEN_LABEL: TICK_LEN_LABEL,
     TIME_REFINE: TIME_REFINE,
     TIME_SEARCH: TIME_SEARCH,
+    TINY: TINY$1,
     TINY_POWER: TINY_POWER,
+    TINY_PRODUCT: TINY_PRODUCT$1,
     TOKENS: TOKENS,
     TOKEN_CQ: TOKEN_CQ,
     TOKEN_CQ_ABC: TOKEN_CQ_ABC,
@@ -868,12 +916,38 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     TOKEN_CQ_NUM_LAST: TOKEN_CQ_NUM_LAST,
     TOKEN_DE: TOKEN_DE,
     TOKEN_QRZ: TOKEN_QRZ,
-    TONES: TONES$1,
+    TONES: TONES$2,
+    TRACK_ALL: TRACK_ALL,
+    TRACK_CHECK_ERRORS: TRACK_CHECK_ERRORS,
+    TRACK_CHECK_SHARE: TRACK_CHECK_SHARE,
+    TRACK_FAST: TRACK_FAST,
+    TRACK_FEEDBACK: TRACK_FEEDBACK,
+    TRACK_FEEDBACK_MAX: TRACK_FEEDBACK_MAX,
+    TRACK_FIRST: TRACK_FIRST,
+    TRACK_KNOWN: TRACK_KNOWN,
+    TRACK_LEVELS: TRACK_LEVELS,
+    TRACK_LLR: TRACK_LLR,
+    TRACK_LOG_MIN: TRACK_LOG_MIN,
+    TRACK_LOOSE: TRACK_LOOSE,
+    TRACK_OFFSET: TRACK_OFFSET,
+    TRACK_OSD_TRIES: TRACK_OSD_TRIES,
+    TRACK_PHASES: TRACK_PHASES,
+    TRACK_PULSE: TRACK_PULSE,
+    TRACK_QUICK: TRACK_QUICK,
+    TRACK_ROUNDS: TRACK_ROUNDS,
+    TRACK_SLOW: TRACK_SLOW,
+    TRACK_SNR_MAX: TRACK_SNR_MAX,
+    TRACK_SNR_MIN: TRACK_SNR_MIN,
+    TRACK_STEADY: TRACK_STEADY,
+    TRACK_TAP_MIN: TRACK_TAP_MIN,
+    TRACK_TONE_NOISE_MIN: TRACK_TONE_NOISE_MIN,
+    TRACK_UNLIKELY: TRACK_UNLIKELY,
+    TRACK_WEAK_TONES: TRACK_WEAK_TONES,
     TRIALS: TRIALS,
     TRIAL_FFT: TRIAL_FFT,
     TRIAL_FFT_FIX: TRIAL_FFT_FIX,
     TRIAL_STEP: TRIAL_STEP,
-    TWO_PI: TWO_PI$1,
+    TWO_PI: TWO_PI$2,
     TYPE_BITS: TYPE_BITS,
     UNKNOWN_CALL: UNKNOWN_CALL,
     VHF_EXCH_DIV: VHF_EXCH_DIV,
@@ -943,7 +1017,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   //     w = e^(-2 pi i/n),  q = 0..m-1,  k = 0..s-1
 
   const SQRT3_2 = Math.sqrt(3)/2;
-  const C1 = Math.cos(TWO_PI$1/5), C2 = Math.cos(2*TWO_PI$1/5), S1 = Math.sin(TWO_PI$1/5), S2 = Math.sin(2*TWO_PI$1/5);
+  const C1 = Math.cos(TWO_PI$2/5), C2 = Math.cos(2*TWO_PI$2/5), S1 = Math.sin(TWO_PI$2/5), S2 = Math.sin(2*TWO_PI$2/5);
 
   function pass2(m, s, xr, xi, yr, yi, wr, wi) {
     for (let q = 0; q < m; q++) {
@@ -1056,8 +1130,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
         const m = n/p, wr = new Float64Array(m*(p - 1)), wi = new Float64Array(m*(p - 1));
         for (let q = 0; q < m; q++) {
           for (let j = 1; j < p; j++) {
-            wr[q*(p - 1) + j - 1] = Math.cos(TWO_PI$1*q*j/n);
-            wi[q*(p - 1) + j - 1] = -Math.sin(TWO_PI$1*q*j/n);
+            wr[q*(p - 1) + j - 1] = Math.cos(TWO_PI$2*q*j/n);
+            wi[q*(p - 1) + j - 1] = -Math.sin(TWO_PI$2*q*j/n);
           }
         }
         this.#passes.push({run: PASSES[p], m, s, wr, wi});
@@ -1092,8 +1166,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       const half = samples/2;
       this.#half = half;
       this.#fft = new FFT(half);
-      this.#wr = Float64Array.from({length: half + 1}, (_, k) => Math.cos(TWO_PI$1*k/samples));
-      this.#wi = Float64Array.from({length: half + 1}, (_, k) => -Math.sin(TWO_PI$1*k/samples));
+      this.#wr = Float64Array.from({length: half + 1}, (_, k) => Math.cos(TWO_PI$2*k/samples));
+      this.#wi = Float64Array.from({length: half + 1}, (_, k) => -Math.sin(TWO_PI$2*k/samples));
     }
 
     /** input: samples from x[at], times window (or 1 if null); only the first count are used */
@@ -1218,7 +1292,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   /** the codeword of 77 message bits */
   function encode$1(message) {
-    const word = new Uint8Array(LDPC_N$2);
+    const word = new Uint8Array(LDPC_N$3);
     const crc = crc14(message);
     for (let i = 0; i < MSG_BITS; i++) word[i] = message[i];
     for (let i = 0; i < CRC_BITS; i++) word[MSG_BITS + i] = crc >> (CRC_BITS - 1 - i) & 1;
@@ -1234,7 +1308,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   // bp.js -- belief propagation, the first and faster stage of the error correction.
 
   // Constants of this file are faster than imported ones, which V8 reads from memory each time.
-  const {BIT_CHECKS, BP_MAX_ITER, BP_MIN_CHECKS, BP_MIN_ITER, BP_STALL, CHECK_BITS, LDPC_K, LDPC_M, LDPC_N: LDPC_N$1} = C;
+  const {BIT_CHECKS, BP_LEARNT, BP_MAX_ITER, BP_MIN_CHECKS, BP_MIN_ITER, BP_STALL, CHECK_BITS, LDPC_K, LDPC_M, LDPC_N: LDPC_N$2} = C;
   const {TANH_LIMIT, TANH_P1, TANH_P3, TANH_P5, TANH_P7, TANH_P9, TANH_P11, TANH_P13, TANH_Q0, TANH_Q2, TANH_Q4, TANH_Q6} = C;
   const {ATANH_LIMIT_1, ATANH_LIMIT_2, ATANH_LIMIT_3, ATANH_LIMIT_4, ATANH_MAX, ATANH_OFFSET_2, ATANH_OFFSET_3, ATANH_OFFSET_4,
     ATANH_SLOPE_1, ATANH_SLOPE_2, ATANH_SLOPE_3, ATANH_SLOPE_4} = C;
@@ -1242,9 +1316,9 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   // Edge e = CHECK_BITS*m + t joins check m and its bit number t.
   const size = Uint8Array.from(CHECKS, bits => bits.length);
   const bitOf = new Uint8Array(LDPC_M*CHECK_BITS);
-  const edgesOf = new Uint16Array(LDPC_N$1*BIT_CHECKS);
+  const edgesOf = new Uint16Array(LDPC_N$2*BIT_CHECKS);
   {
-    const count = new Uint8Array(LDPC_N$1);
+    const count = new Uint8Array(LDPC_N$2);
     CHECKS.forEach((bits, m) => bits.forEach((bit, t) => {
       bitOf[CHECK_BITS*m + t] = bit - 1;
       edgesOf[BIT_CHECKS*(bit - 1) + count[bit - 1]++] = CHECK_BITS*m + t;
@@ -1274,20 +1348,22 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   }
 
   const toCheck = new Float64Array(LDPC_M*CHECK_BITS), toBit = new Float64Array(LDPC_M*CHECK_BITS);
-  const z = new Float64Array(LDPC_N$1), total = new Float64Array(LDPC_N$1), right = new Float64Array(CHECK_BITS + 1);
+  const z = new Float64Array(LDPC_N$2), total = new Float64Array(LDPC_N$2), right = new Float64Array(CHECK_BITS + 1);
 
   /** Returns true if it finds a valid codeword, which it writes to word. known[i] = 1: bit i
-   * is known. saved: gets the running sums after each of the first rounds. */
-  function beliefPropagation(llr, known, saved, word) {
+   * is known. saved: gets the running sums after each of the first rounds; learnt, if not null, the
+   * soft bits of round BP_LEARNT. */
+  function beliefPropagation(llr, known, saved, word, learnt) {
     let stalled = 0, before = 0;
     toBit.fill(0);
     total.fill(0);
     for (let round = 0; ; round++) {
-      for (let i = 0, e = 0; i < LDPC_N$1; i++, e += BIT_CHECKS) {
+      for (let i = 0, e = 0; i < LDPC_N$2; i++, e += BIT_CHECKS) {
         z[i] = known && known[i] ? llr[i] : llr[i] + toBit[edgesOf[e]] + toBit[edgesOf[e + 1]] + toBit[edgesOf[e + 2]];
         total[i] += z[i];
       }
       if (round > 0 && round <= saved.length) saved[round - 1].set(total);
+      if (learnt && round === BP_LEARNT) learnt.set(z);
 
       let failed = 0;
       for (let m = 0, e = 0; m < LDPC_M; m++, e += CHECK_BITS) {
@@ -1297,7 +1373,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       }
       if (failed === 0) {
         let crc = 0;
-        for (let i = 0; i < LDPC_N$1; i++) word[i] = z[i] > 0 ? 1 : 0;
+        for (let i = 0; i < LDPC_N$2; i++) word[i] = z[i] > 0 ? 1 : 0;
         for (let i = 0; i < LDPC_K; i++) if (word[i]) crc ^= crcOf[i];
         if (crc === 0) return true;
       }
@@ -1333,13 +1409,13 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   // advances, so each triple turns up once. The result is the codeword with the smallest
   // weighted distance.
 
-  const WORDS = Math.ceil(LDPC_N$2/CODE_WORD_BITS);       // a codeword is a row of 6 words
+  const WORDS = Math.ceil(LDPC_N$3/CODE_WORD_BITS);       // a codeword is a row of 6 words
   const PARITY_WORD = LDPC_K$1 >> CODE_WORD_SHIFT, PARITY_SHIFT = LDPC_K$1 & CODE_WORD_MASK;           // where the parity bits start
   const PARITY_MASK = -1 << PARITY_SHIFT;
   const HIGH_MASK = 2**(OSD_TEST_BITS - CODE_WORD_BITS) - 1, HASH_SIZE = 1 << OSD_HASH_BITS, HASH_MASK = HASH_SIZE - 1;
 
   const g = new Int32Array(LDPC_K$1*WORDS);    // the generator matrix, one row per information bit
-  const weight = new Float64Array(LDPC_N$2), column = new Uint8Array(LDPC_N$2);
+  const weight = new Float64Array(LDPC_N$3), column = new Uint8Array(LDPC_N$3);
   const hard = new Int32Array(WORDS), start = new Int32Array(WORDS), best = new Int32Array(WORDS);
   const one = new Int32Array(WORDS), two = new Int32Array(WORDS), three = new Int32Array(WORDS);
   const low = new Int32Array(LDPC_K$1), high = new Int32Array(LDPC_K$1), free = new Uint8Array(LDPC_K$1);
@@ -1376,10 +1452,12 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   }
 
   /** the generator matrix with its columns in decreasing reliability, reduced so that the
-   * first 91 of them are the unit matrix */
+   * first 91 of them are the unit matrix. Returns false if there are not enough independent
+   * columns for that. */
   function reduce() {
+    let regular = true;
     g.fill(0);
-    for (let c = 0; c < LDPC_N$2; c++) {
+    for (let c = 0; c < LDPC_N$3; c++) {
       const k = c >> CODE_WORD_SHIFT, bit = 1 << (c & CODE_WORD_MASK), from = column[c];
       if (from < LDPC_K$1) g[from*WORDS + k] |= bit;
       else for (let r = 0, p = (from - LDPC_K$1)*LDPC_K$1; r < LDPC_K$1; r++) if (parityOf[p + r]) g[r*WORDS + k] |= bit;
@@ -1389,7 +1467,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       if (!(g[pivot + k] & bit)) {           // swap in the next column that has this row
         let c = i + 1;
         while (c < LDPC_K$1 + OSD_PIVOT_EXTRA && !(g[pivot + (c >> CODE_WORD_SHIFT)] >>> (c & CODE_WORD_MASK) & 1)) c++;
-        if (c === LDPC_K$1 + OSD_PIVOT_EXTRA) continue;
+        if (c === LDPC_K$1 + OSD_PIVOT_EXTRA) { regular = false; continue; }
         const kc = c >> CODE_WORD_SHIFT, sc = c & CODE_WORD_MASK;
         for (let r = 0; r < LDPC_K$1*WORDS; r += WORDS) {
           const differ = (g[r + k] >>> (i & CODE_WORD_MASK) ^ g[r + kc] >>> sc) & 1;
@@ -1404,22 +1482,23 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
         g[r] ^= p0; g[r + 1] ^= p1; g[r + 2] ^= p2; g[r + 3] ^= p3; g[r + 4] ^= p4; g[r + 5] ^= p5;
       }
     }
+    return regular;
   }
 
   /** Writes the best codeword to word. Returns its number of hard errors, negative if its
    * CRC is wrong, or 0 if there is nothing to decode. known[i] = 1: bit i is known and never
    * flipped. */
   function orderedStatistics(llr, known, word) {
-    const size = new Float64Array(LDPC_N$2);
-    for (let i = 0; i < LDPC_N$2; i++) {
+    const size = new Float64Array(LDPC_N$3);
+    for (let i = 0; i < LDPC_N$3; i++) {
       size[i] = Math.abs(llr[i]);
       if (!(size[i] <= LLR_LIMIT)) return 0;
     }
     column.set(Array.from(size.keys()).sort((a, b) => size[b] - size[a] || b - a));
-    reduce();
+    const regular = reduce();
     hard.fill(0);
     let count = 0;                           // the bits that may be flipped
-    for (let i = 0; i < LDPC_N$2; i++) {
+    for (let i = 0; i < LDPC_N$3; i++) {
       weight[i] = size[column[i]];
       if (llr[column[i]] >= 0) hard[i >> CODE_WORD_SHIFT] |= 1 << (i & CODE_WORD_MASK);
       if (i < LDPC_K$1 && !(known && known[column[i]])) free[count++] = i;
@@ -1440,14 +1519,14 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       addRow(one, start, a);
       const x = lowBits(one), y = highBits(one);
       if (ones(x) + ones(y) + 1 <= OSD_MAX_ERRORS) {
-        const d = distance(one, PARITY_WORD, weight[a], limit);
+        const d = regular ? distance(one, PARITY_WORD, weight[a], limit) : distance(one, 0, 0, limit);
         if (d < limit) { limit = d; best.set(one); }
       }
       for (let j = i - 1; j >= 0; j--) {
         if (ones(x ^ low[j]) + ones(y ^ high[j]) + 2 > OSD_MAX_ERRORS) continue;
         const b = free[j];
         addRow(two, one, b);
-        const d = distance(two, PARITY_WORD, weight[a] + (bitAt(two, b) ? weight[b] : 0), limit);
+        const d = regular ? distance(two, PARITY_WORD, weight[a] + (bitAt(two, b) ? weight[b] : 0), limit) : distance(two, 0, 0, limit);
         if (d < limit) { limit = d; best.set(two); }
       }
     }
@@ -1473,7 +1552,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     }
     let errors = 0, crc = 0;
     for (let k = 0; k < WORDS; k++) errors += ones(best[k]);
-    for (let i = 0; i < LDPC_N$2; i++) word[column[i]] = bitAt(best, i) ^ bitAt(hard, i);
+    for (let i = 0; i < LDPC_N$3; i++) word[column[i]] = bitAt(best, i) ^ bitAt(hard, i);
     for (let i = 0; i < LDPC_K$1; i++) if (word[i]) crc ^= crcOf[i];
     return crc ? -errors : errors;
   }
@@ -1982,6 +2061,304 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   const wsprDbm = n => Math.round(n/WSPR_DBM_SCALE);
 
   // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // track.js -- the channel tracker: soft bits that use all 79 symbols together.
+  //
+  // The other soft bits compare tones within groups of 1, 2 or 3 symbols, and know nothing of
+  // the phase from one group to the next. But the phase of a transmission is continuous, and it
+  // only drifts slowly on its way, so what the other symbols say about the phase helps to tell
+  // the tones of this one apart. The 21 sync symbols, whose tones are known, help most.
+  //
+  // The channel multiplies the signal by a complex gain: one of TRACK_LEVELS amplitudes and
+  // TRACK_PHASES phases, which wander from symbol to symbol. The forward-backward algorithm gives
+  // the probability of every tone of every symbol, given all the others. How fast the gain
+  // wanders is not known, nor the last bit of frequency offset, so several models are run and
+  // averaged, each with the probability that it explains the recording. That probability against
+  // noise alone also tells if there is a signal at all.
+
+  // Constants of this file are faster than imported ones, which V8 reads from memory each time.
+  const {COSTAS: COSTAS$1, COSTAS_ARRAYS: COSTAS_ARRAYS$1, COSTAS_LEN: COSTAS_LEN$1, COSTAS_STEP: COSTAS_STEP$1, DATA_SYMBOLS: DATA_SYMBOLS$1, LDPC_N: LDPC_N$1, SYMBOLS: SYMBOLS$1, SYMBOL_BITS: SYMBOL_BITS$1, TONES: TONES$1, TWO_PI: TWO_PI$1,
+    TRACK_LEVELS: LEVELS, TRACK_PHASES: PHASES, TRACK_PULSE: PULSE, TRACK_SNR_MAX: SNR_MAX, TRACK_SNR_MIN: SNR_MIN,
+    TRACK_LOG_MIN: LOG_MIN, TINY, TINY_PRODUCT} = C;
+  const HALF$3 = PHASES/2;
+
+  /** amplitudes: 1 for a steady signal, then those of fading, equally likely with a Rayleigh distribution of mean square 1 */
+  const amplitudes = [1, ...Array.from({length: LEVELS}, (_, l) => Math.sqrt(-Math.log(1 - (l + 0.5)/LEVELS)))];
+  const cos = Float64Array.from({length: HALF$3}, (_, q) => Math.cos(TWO_PI$1*q/PHASES));
+  const sin = Float64Array.from({length: HALF$3}, (_, q) => Math.sin(TWO_PI$1*q/PHASES));
+
+  /** How the gain changes from one symbol to the next. step: standard deviation of the phase, stay: probability that the
+   * amplitude stays, offset: of the frequency. ahead: probability of a turn by low ... high phases; behind: the same
+   * seen backwards. */
+  function model(levels, {step, stay, offsets}, offset = 0) {
+    const p = Float64Array.from({length: PHASES}, (_, i) => {
+      let sum = 0;
+      for (let turn = -1; turn <= 1; turn++) {
+        const x = (TWO_PI$1*((i - HALF$3)/PHASES + turn) - offset*TRACK_OFFSET)/step;
+        sum += Math.exp(-0.5*x*x);
+      }
+      return sum;
+    });
+    const all = p.reduce((a, b) => a + b, 0), turns = [];
+    for (let h = 1 - HALF$3; h < HALF$3; h++) if (p[h + HALF$3] >= TRACK_TAP_MIN*all) turns.push(h);
+    const kept = turns.reduce((sum, h) => sum + p[h + HALF$3], 0), low = turns[0], high = turns.at(-1);
+    const ahead = Float64Array.from({length: high - low + 1}, (_, i) => p[low + i + HALF$3]/kept);
+    return {levels, stay, odds: -Math.log(2*offsets + 1), low, high, ahead, behind: ahead.slice().reverse()};
+  }
+  const family = (levels, kind) => Array.from({length: 2*kind.offsets + 1}, (_, i) => model(levels, kind, i - kind.offsets));
+  // The first one, where the gain fades fast, serves alone for a first test.
+  const models = [...family(LEVELS, TRACK_FAST), ...family(LEVELS, TRACK_SLOW), ...family(LEVELS, TRACK_LOOSE), ...family(1, TRACK_STEADY)];
+  const ALL_MODELS = models.length, FIRST_ONLY = 1;
+
+  /** the number of a symbol in its Costas array, or -1 */
+  const syncOf = Int8Array.from({length: SYMBOLS$1}, (_, k) => {
+    for (let a = 0; a < COSTAS_ARRAYS$1; a++) if (k >= a*COSTAS_STEP$1 && k < a*COSTAS_STEP$1 + COSTAS_LEN$1) return k - a*COSTAS_STEP$1;
+    return -1;
+  });
+  /** the number of a data symbol among those */
+  const dataOf = k => k - COSTAS_LEN$1*(k > COSTAS_STEP$1 ? 2 : 1);
+  /** the bits a tone stands for */
+  const bitsOf = Uint8Array.from({length: TONES$1}, (_, tone) => GRAY_MAP.indexOf(tone));
+
+  /** outside the recording */
+  const erased = (power, o) => power[o] + power[o + 1] === 0;
+
+  /** Power of the noise in a tone and of the signal, from the sync symbols. Symbols with far more noise than most, from a
+   * pulse, do not count. */
+  function levelsOf(power) {
+    const on = [], off = [];
+    for (let k = 0; k < SYMBOLS$1; k++) {
+      if (syncOf[k] < 0 || erased(power, k*TONES$1)) continue;
+      let all = 0;
+      for (let t = 0; t < TONES$1; t++) all += power[k*TONES$1 + t];
+      on.push(power[k*TONES$1 + COSTAS$1[syncOf[k]]]);
+      off.push(all - on.at(-1));
+    }
+    const middle = off.slice().sort((a, b) => a - b)[off.length >> 1];
+    let noise = 0, signal = 0, count = 0;
+    for (let i = 0; i < off.length; i++) if (off[i] <= PULSE*middle) { noise += off[i]; signal += on[i]; count++; }
+    noise /= (TONES$1 - 1)*(count || 1);
+    signal = Math.max(signal/(count || 1) - noise, SNR_MIN*noise);
+    noise = Math.max(noise, signal/SNR_MAX);                   // no need to tell strong signals apart
+    return {noise: noise > 0 ? noise : 1, signal};
+  }
+  /** how much more noise a symbol has than usual: 1 unless it is far more, which is a pulse */
+  function pulseOf(power, o, noise) {
+    let all = 0, most = 0;
+    for (let t = 0; t < TONES$1; t++) { all += power[o + t]; most = Math.max(most, power[o + t]); }
+    const more = (all - most)/(TRACK_WEAK_TONES*noise);
+    return more < PULSE ? 1 : more;
+  }
+
+  /** A quick test for a signal: the log of its probability against noise alone, from the powers of the tones, as if the gain
+   * changed completely from symbol to symbol. */
+  function quickTest(power) {
+    const {noise, signal} = levelsOf(power);
+    let sum = 0;
+    for (let k = 0; k < SYMBOLS$1; k++) {
+      const o = k*TONES$1, c = syncOf[k];
+      if (erased(power, o)) continue;
+      const n = noise*pulseOf(power, o, noise), snr = signal/n, g = snr/(1 + snr)/n;
+      let most = 0, p = 0;
+      for (let t = 0; t < TONES$1; t++) most = Math.max(most, power[o + t]);
+      if (c >= 0) sum += Math.max((power[o + COSTAS$1[c]] - most)*g, LOG_MIN);
+      else {
+        for (let t = 0; t < TONES$1; t++) p += Math.exp(Math.max((power[o + t] - most)*g, LOG_MIN));
+        sum += Math.log(p/TONES$1);
+      }
+      sum += most*g - Math.log(1 + snr);
+    }
+    return sum;
+  }
+
+  // for each symbol, amplitude (that of a steady signal first), tone and phase: the likelihood, divided by the largest one of the
+  // symbol, whose logarithm is in top; and its sum over the tones
+  const SETS = LEVELS + 1, TONE_ROW = PHASES, LEVEL_ROW = TONES$1*TONE_ROW, SYMBOL_ROW = SETS*LEVEL_ROW;
+  const like = new Float64Array(SYMBOLS$1*SYMBOL_ROW), sums$1 = new Float64Array(SYMBOLS$1*SETS*PHASES);
+  const topSteady = new Float64Array(SYMBOLS$1), topFading = new Float64Array(SYMBOLS$1);
+  const forward = models.map(({levels}) => new Float64Array(SYMBOLS$1*levels*PHASES));
+  const useful = new Uint8Array(ALL_MODELS);                  // models that are not far less likely than the best
+
+  /** Prepares the likelihoods of the symbols. power: of the tones; ampR, ampI: their amplitudes, in the order of the bits they stand
+   * for. tones: those of the message, if one is known; the noise is then measured on all the others, for each tone by itself. */
+  function prepare(power, ampR, ampI, tones = null) {
+    let {noise, signal} = levelsOf(power);
+    const noises = new Float64Array(TONES$1).fill(noise);
+    useful.fill(1);
+    if (tones) {
+      let all = 0, count = 0, on = 0, heard = 0;
+      for (let t = 0; t < TONES$1; t++) {
+        let sum = 0, n = 0;
+        for (let k = 0; k < SYMBOLS$1; k++) if (tones[k] !== t && !erased(power, k*TONES$1)) { sum += power[k*TONES$1 + t]; n++; }
+        if (n) noises[t] = sum/n;
+        all += sum;
+        count += n;
+      }
+      if (count) noise = all/count;
+      for (let t = 0; t < TONES$1; t++) noises[t] = Math.max(noises[t], TRACK_TONE_NOISE_MIN*noise);
+      for (let k = 0; k < SYMBOLS$1; k++) if (!erased(power, k*TONES$1)) { on += power[k*TONES$1 + tones[k]] - noises[tones[k]]; heard++; }
+      signal = Math.max(heard ? on/heard : 0, SNR_MIN*noise);
+      const low = signal/(SNR_MAX*noise);
+      if (low > 1) for (let t = 0; t < TONES$1; t++) noises[t] *= low;
+    }
+    const root = Math.sqrt(signal);
+    for (let k = 0; k < SYMBOLS$1; k++) {
+      const o = k*TONES$1, at = k*SYMBOL_ROW;
+      if (erased(power, o)) {
+        like.fill(1, at, at + SYMBOL_ROW);
+        topSteady[k] = topFading[k] = 0;
+        continue;
+      }
+      let more = 1;
+      if (tones) {
+        let sum = 0;
+        for (let t = 0; t < TONES$1; t++) if (t !== tones[k]) sum += power[o + t]/noises[t];
+        if (sum/(TONES$1 - 1) >= PULSE) more = sum/(TONES$1 - 1);
+      } else more = pulseOf(power, o, noise);
+      let steady = -Infinity, fading = -Infinity;
+      for (let l = 0; l < SETS; l++) {
+        const a = root*amplitudes[l];
+        let most = -Infinity;
+        for (let t = 0; t < TONES$1; t++) most = Math.max(most, (2*a*Math.sqrt(power[o + t]) - a*a)/(noises[t]*more));
+        if (l) fading = Math.max(fading, most); else steady = most;
+      }
+      topSteady[k] = steady;
+      topFading[k] = fading;
+      for (let l = 0; l < SETS; l++) {
+        const a = root*amplitudes[l], top = l ? fading : steady;
+        for (let b = 0; b < TONES$1; b++) fillLikelihood(at + l*LEVEL_ROW + b*TONE_ROW, a, noises[GRAY_MAP[b]]*more, ampR[o + b], ampI[o + b], top);
+      }
+    }
+  }
+  function fillLikelihood(at, a, noise, r, i, top) {
+    const u = 2*a/noise, scale = -a*a/noise - top, x = u*r, y = u*i;
+    for (let q = 0; q < HALF$3; q++) {
+      const e = x*cos[q] + y*sin[q];
+      like[at + q] = Math.exp(Math.max(scale + e, LOG_MIN));
+      like[at + q + HALF$3] = Math.exp(Math.max(scale - e, LOG_MIN));               // half a turn further
+    }
+  }
+
+  const gain = new Float64Array(LEVELS*PHASES), wide = new Float64Array(3*PHASES), turned = new Float64Array(LEVELS*PHASES);
+
+  /** the gain one symbol further, or back: taps are the probabilities of turns by low phases or more; all are multiplied by scale */
+  function wander(levels, stay, taps, low, scale) {
+    for (let l = 0; l < levels; l++) {
+      const at = l*PHASES;
+      for (let q = 0; q < PHASES; q++) {
+        wide[q] = wide[q + PHASES] = wide[q + 2*PHASES] = gain[at + q]*scale;
+        turned[at + q] = 0;
+      }
+      for (let i = 0; i < taps.length; i++) {
+        const w = taps[i], from = PHASES - low - i;
+        for (let q = 0; q < PHASES; q++) turned[at + q] += w*wide[from + q];
+      }
+    }
+    if (levels === 1) { for (let q = 0; q < PHASES; q++) gain[q] = turned[q]; return; }
+    const share = (1 - stay)/levels;
+    for (let q = 0; q < PHASES; q++) {
+      let sum = 0;
+      for (let l = 0; l < levels; l++) sum += turned[l*PHASES + q];
+      for (let l = 0; l < levels; l++) gain[l*PHASES + q] = stay*turned[l*PHASES + q] + share*sum;
+    }
+  }
+
+  /** One run through the symbols; returns the log of the probability of the recording against noise alone. */
+  function runForward({levels, stay, ahead, low}, states, base) {
+    const size = levels*PHASES, set = levels > 1 ? PHASES : 0;
+    gain.fill(1/size, 0, size);
+    let log = base, product = 1;
+    for (let k = 0; k < SYMBOLS$1; k++) {
+      const at = k*size, from = k*SETS*PHASES + set;
+      let sum = 0;
+      for (let i = 0; i < size; i++) {
+        states[at + i] = gain[i];
+        gain[i] *= sums$1[from + i];
+        sum += gain[i];
+      }
+      if (!(sum > 0)) sum = TINY;
+      product *= sum;
+      if (product < TINY_PRODUCT) { log += Math.log(product); product = 1; }
+      wander(levels, stay, ahead, low, 1/sum);
+    }
+    return log + Math.log(product);
+  }
+
+  const toneChance = new Float64Array(SYMBOLS$1*TONES$1), post = new Float64Array(DATA_SYMBOLS$1*TONES$1), chances = new Float64Array(TONES$1);
+  const both = new Float64Array(LEVELS*PHASES);
+
+  /** The way back, with the results of runForward: adds the probabilities of the tones to post, multiplied by share. */
+  function runBackward({levels, stay, behind, high}, states, share) {
+    const size = levels*PHASES, set = levels > 1 ? PHASES : 0, tables = levels > 1 ? LEVEL_ROW : 0;
+    gain.fill(1, 0, size);
+    for (let k = SYMBOLS$1 - 1; k >= COSTAS_LEN$1; k--) {
+      if (syncOf[k] < 0) {
+        for (let i = 0; i < size; i++) both[i] = states[k*size + i]*gain[i];
+        let all = 0;
+        for (let t = 0; t < TONES$1; t++) {
+          let sum = 0;
+          for (let l = 0; l < levels; l++) {
+            const a = l*PHASES, b = k*SYMBOL_ROW + tables + l*LEVEL_ROW + t*TONE_ROW;
+            for (let q = 0; q < PHASES; q++) sum += both[a + q]*like[b + q];
+          }
+          all += chances[t] = sum*toneChance[k*TONES$1 + t];
+        }
+        if (all > 0) for (let t = 0, o = dataOf(k)*TONES$1; t < TONES$1; t++) post[o + t] += share/all*chances[t];
+      }
+      const from = k*SETS*PHASES + set;
+      let sum = 0;
+      for (let i = 0; i < size; i++) sum += gain[i] *= sums$1[from + i];
+      wander(levels, stay, behind, -high, sum > 0 ? 1/sum : 1);
+    }
+  }
+
+  /** Runs the first count models. Returns the log of the probability of the recording against noise alone.
+   *   tones: the tones are these
+   *   prior: if not, the log-likelihood ratios of the bits that are known from elsewhere, or null
+   *   llr: gets those of the data bits without prior, or null
+   * Only models are run that were likely enough every time since prepare(). */
+  function track(count, tones, prior, llr) {
+    let steady = 0, fading = 0;
+    for (let k = 0; k < SYMBOLS$1; k++) {
+      const c = syncOf[k], o = k*TONES$1, is = c >= 0 ? bitsOf[COSTAS$1[c]] : tones ? bitsOf[tones[k]] : -1;
+      steady += topSteady[k];
+      fading += topFading[k];
+      if (is >= 0 || !prior) for (let t = 0; t < TONES$1; t++) toneChance[o + t] = is < 0 ? 1/TONES$1 : t === is ? 1 : 0;
+      else {
+        const i = SYMBOL_BITS$1*dataOf(k);
+        let all = 0;
+        for (let t = 0; t < TONES$1; t++) {
+          const x = (t & 4 ? prior[i] : -prior[i]) + (t & 2 ? prior[i + 1] : -prior[i + 1]) + (t & 1 ? prior[i + 2] : -prior[i + 2]);
+          all += toneChance[o + t] = Math.exp(0.5*x);
+        }
+        for (let t = 0; t < TONES$1; t++) toneChance[o + t] /= all;
+      }
+      for (let l = 0; l < SETS; l++) {
+        const at = (k*SETS + l)*PHASES;
+        for (let q = 0; q < PHASES; q++) sums$1[at + q] = 0;
+        for (let t = 0; t < TONES$1; t++) {
+          const w = toneChance[o + t], from = k*SYMBOL_ROW + l*LEVEL_ROW + t*TONE_ROW;
+          if (w > 0) for (let q = 0; q < PHASES; q++) sums$1[at + q] += w*like[from + q];
+        }
+      }
+    }
+    const evidence = models.slice(0, count).map((m, i) => useful[i] ? runForward(m, forward[i], m.odds + (m.levels > 1 ? fading : steady)) : -Infinity);
+    const most = Math.max(...evidence);
+    let sum = 0;
+    evidence.forEach((e, i) => { if (e < most - TRACK_UNLIKELY) useful[i] = 0; else sum += Math.exp(e - most); });
+    if (llr) {
+      post.fill(0);
+      evidence.forEach((e, i) => { if (useful[i]) runBackward(models[i], forward[i], Math.exp(e - most)); });
+      for (let i = 0; i < LDPC_N$1; i++) {
+        const o = Math.floor(i/SYMBOL_BITS$1)*TONES$1, bit = SYMBOL_BITS$1 - 1 - i % SYMBOL_BITS$1;
+        let on = TINY, off = TINY;
+        for (let t = 0; t < TONES$1; t++) if (t >> bit & 1) on += post[o + t]; else off += post[o + t];
+        llr[i] = Math.log(on/off) - (prior ? prior[i] : 0);
+      }
+    }
+    return most + Math.log(sum);
+  }
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
   // candidate.js -- demodulate and decode one candidate.
 
   const {COSTAS, COSTAS_ARRAYS, COSTAS_LEN, COSTAS_STEP, DATA_SYMBOLS, DOWN_FFT, DOWN_SAMPLES, DOWN_SYMBOL, LDPC_N, SYMBOLS,
@@ -2284,39 +2661,86 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       if (type === AP_MYCALL) put(type, message('RRR'), i => i < AP_CALL_BITS || typeBits(i));
       else if (!hisCall || !baseCall(hisCall)) continue;
       else if (type === AP_BOTH_CALLS) put(type, message('RRR'), i => i < 2*AP_CALL_BITS || typeBits(i));
-      else put(type, message({[AP_RRR]: 'RRR', [AP_73]: '73', [AP_RR73]: 'RR73'}[type]), i => i < all);
+      else if (type === AP_RR73_REPORT) {  // the number after that of RRR
+        put(AP_RR73, message('RRR'), i => i < all);
+        types.at(-1).bits[I3_BIT - 1] = 1;
+      } else put(type, message({[AP_RRR]: 'RRR', [AP_73]: '73', [AP_RR73]: 'RR73'}[type]), i => i < all);
     }
     return types;
   }
 
   const withKnown = new Float64Array(LDPC_N);
   /** the soft bits with the known ones made certain */
-  function insertKnown({bits, known}) {
+  function insertKnown({bits, known}, set = llr[0]) {
     let most = 0;
-    for (let i = 0; i < LDPC_N; i++) most = Math.max(most, Math.abs(llr[0][i]));
-    for (let i = 0; i < LDPC_N; i++) withKnown[i] = known[i] ? AP_LLR_GAIN*most*(bits[i] ? 1 : -1) : llr[0][i];
+    for (let i = 0; i < LDPC_N; i++) most = Math.max(most, Math.abs(set[i]));
+    for (let i = 0; i < LDPC_N; i++) withKnown[i] = known[i] ? AP_LLR_GAIN*most*(bits[i] ? 1 : -1) : set[i];
     return withKnown;
   }
 
   // ---- error correction ----------------------------------------------------------------
 
-  const word = new Uint8Array(LDPC_N), sums = [new Float64Array(LDPC_N), new Float64Array(LDPC_N)];
+  const word = new Uint8Array(LDPC_N), sums = Array.from({length: OSD_MAX_TRIES}, () => new Float64Array(LDPC_N));
+  const NO_OSD = -1, OSD_ON_BITS = 0;       // otherwise the number of sums from belief propagation that OSD tries
+  const triesAt = {[DEPTH_FAST]: NO_OSD, [DEPTH_NORMAL]: OSD_ON_BITS, [DEPTH_DEEP]: OSD_TRIES_DEEP};
 
   /** Finds the codeword for a set of soft bits and writes it to word. Returns the number of
-   * errors corrected and their weight, or null. */
-  function correct(set, known, depth) {
-    const tries = depth === DEPTH_DEEP ? OSD_TRIES_DEEP : 0;
+   * errors corrected and their weight, or null. learnt: see beliefPropagation */
+  function correct(set, known, tries, learnt = null) {
+    const tried = sums.slice(0, Math.max(tries, 0));
     let errors = 0;
-    if (beliefPropagation(set, known, sums.slice(0, tries), word)) {
+    if (beliefPropagation(set, known, tried, word, learnt)) {
       for (let i = 0; i < LDPC_N; i++) if (word[i] ? set[i] < 0 : set[i] > 0) errors++;
     } else {
-      const sets = depth === DEPTH_FAST ? [] : tries ? sums : [set];
-      for (const s of sets) if ((errors = orderedStatistics(s, known, word)) > 0) break;
+      for (const s of tries === OSD_ON_BITS ? [set] : tried) if ((errors = orderedStatistics(s, known, word)) > 0) break;
       if (errors <= 0) return null;
     }
     let distance = 0;
     for (let i = 0; i < LDPC_N; i++) if ((set[i] >= 0 ? 1 : 0) !== word[i]) distance += Math.abs(set[i]);
     return errors > MAX_HARD_ERRORS || !word.includes(1) ? null : {errors, distance};
+  }
+
+  const tracked = new Float64Array(LDPC_N), learnt = new Float64Array(LDPC_N), prior = new Float64Array(LDPC_N);
+
+  /** Is there a signal at all? If so, tracked gets the soft bits of the channel tracker. */
+  function trackSignal() {
+    if (quickTest(tonePower) < TRACK_QUICK) return false;
+    prepare(tonePower, ampR$1, ampI$1);
+    return track(FIRST_ONLY, null, null, null) >= TRACK_FIRST && track(ALL_MODELS, null, null, tracked) >= TRACK_ALL;
+  }
+
+  /** Error correction of the soft bits of the tracker. If it fails, what it has learnt about the bits helps the tracker
+   * to tell the tones apart, and it tries again. */
+  function correctTracked(tries) {
+    const set = tracked.slice();
+    let found = correct(set, null, tries, learnt);
+    for (let round = 1; round <= TRACK_ROUNDS && !found; round++) {
+      for (let i = 0; i < LDPC_N; i++) prior[i] = Math.max(Math.min(TRACK_FEEDBACK*(learnt[i] - set[i]), TRACK_FEEDBACK_MAX), -8);
+      track(ALL_MODELS, null, prior, set);
+      found = correct(set, null, round === TRACK_ROUNDS ? tries : NO_OSD, learnt);
+    }
+    return found;
+  }
+
+  /** The soft bits of the tracker with the known ones made certain. Known bits mean known tones, which help it like the sync
+   * symbols do. */
+  function trackKnown(message) {
+    const set = new Float64Array(LDPC_N);
+    for (let i = 0; i < LDPC_N; i++) prior[i] = !message.known[i] ? 0 : message.bits[i] ? TRACK_KNOWN : -20;
+    prepare(tonePower, ampR$1, ampI$1);
+    track(ALL_MODELS, null, prior, set);
+    return insertKnown(message, set);
+  }
+
+  /** Is this message a much better explanation of the recording than a random one? The error correction finds some codeword
+   * near any soft bits if it searches long enough. Among 2^77 messages one is by chance better than the average by a factor of
+   * 2^77, so a real one has to be better than that; by less if some bits were known. */
+  function believable(tones, known) {
+    const unknown = known ? known.subarray(0, MSG_BITS).filter(k => !k).length : MSG_BITS;
+    prepare(tonePower, ampR$1, ampI$1, tones);
+    const message = track(ALL_MODELS, tones, null, null), any = track(ALL_MODELS, null, null, null);
+    prepare(tonePower, ampR$1, ampI$1);          // as it was
+    return message - any - Math.LN2*unknown >= -10 - TRACK_CHECK_SHARE*any;
   }
 
   /** Signal-to-noise ratio in dB. noise: power of the noise in a bin of the sync search */
@@ -2327,13 +2751,17 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     return DB_PER_BEL*Math.log10(ratio > SNR_RATIO_MIN ? ratio : SNR_RATIO_FLOOR) - SNR_BANDWIDTH_DB;
   }
 
+  // The sets of soft bits: 0 is from 1 symbol, which is enough for strong signals. After those of the tracker the rest finds few more,
+  // so depth 2 leaves it out.
+  const SETS_NORMAL = [0, 1, 2, 3], SETS_EXTRA = [0, TRACK_LLR], SETS_EXTRA_DEEP = [0, TRACK_LLR, 1, 2, 3];
+
   /** Decodes one candidate.
    *   spectrum: of the recording, {re, im}
    *   freq, time: of the candidate; noise: see snrOf
-   *   context: {depth, calls, apriori, qsoFreq}, apriori from aprioriMessages() or null
+   *   context: {depth, extraDeep, calls, apriori, qsoFreq}, apriori from aprioriMessages() or null
    * Returns {bits, tones, freq, time, snr, errors, distance, ap}, or {failed}, where failed is
    * FAILED_SYNC, FAILED or 0 (may succeed if tried again). */
-  function decodeCandidate(spectrum, freq, time, noise, {depth, calls, apriori, qsoFreq}) {
+  function decodeCandidate(spectrum, freq, time, noise, {depth, extraDeep, calls, apriori, qsoFreq}) {
     downsample(spectrum, freq);
     const nominal = Math.round((time + NOMINAL_START)*DOWN_RATE);
     let start = bestStart(nominal - TIME_SEARCH, nominal + TIME_SEARCH, 0);
@@ -2348,16 +2776,29 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     const good = syncSymbols(start);
     if (good <= SYNC_REJECT) return {failed: FAILED_SYNC};
     softBits(start);
-    for (let pass = 0; pass < LLR_SETS + (apriori?.length ?? 0); pass++) {
-      const extra = pass < LLR_SETS ? null : apriori[pass - LLR_SETS];
+    let sets = SETS_NORMAL, tries = triesAt[depth];
+    if (extraDeep) {
+      const deep = depth === DEPTH_DEEP;
+      sets = deep ? SETS_EXTRA_DEEP : SETS_EXTRA;
+      tries = deep ? OSD_MAX_TRIES : TRACK_OSD_TRIES;
+      if (!trackSignal()) {
+        if (Math.abs(freq - qsoFreq) > QSO_NEAR) return {failed: FAILED_SYNC};
+        if (!apriori) return {failed: FAILED};
+        sets = [];                           // near the contact, known bits may still help
+      }
+    }
+    for (const pass of [...sets, ...apriori ?? []]) {
+      const extra = typeof pass === 'object' ? pass : null;
       if (extra && extra.type >= AP_BOTH_CALLS && Math.abs(freq - qsoFreq) > AP_WIDTH) continue;
-      const found = correct(extra ? insertKnown(extra) : llr[pass], extra && extra.known, depth);
+      const found = extra ? correct(extraDeep ? trackKnown(extra) : insertKnown(extra), extra.known, tries)
+        : pass === TRACK_LLR ? correctTracked(tries) : correct(llr[pass], null, tries);
       if (!found) continue;
       const bits = word.slice(0, MSG_BITS);
       if (unpack(bits, calls, {learn: false}) === null) continue;
       const tones = tonesOf(bits), snr = snrOf(tones, noise);
-      if (good <= SYNC_WEAK && snr < SNR_MIN) return {failed: 0};      // too weak to be believed
-      return {bits, tones, freq, time, snr: Math.max(snr, SNR_MIN), ...found, ap: extra ? extra.type : 0};
+      if (extraDeep && found.errors > TRACK_CHECK_ERRORS && !believable(tones, extra && extra.known)) continue;
+      if (good <= SYNC_WEAK && snr < SNR_MIN$1) return {failed: 0};      // too weak to be believed
+      return {bits, tones, freq, time, snr: Math.max(snr, SNR_MIN$1), ...found, ap: extra ? extra.type : 0};
     }
     return {failed: apriori ? 0 : FAILED};
   }
@@ -2383,8 +2824,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       this.spectrum = {re: new Float64Array(BAND_MAX_BIN), im: new Float64Array(BAND_MAX_BIN)};
       this.previous = {re: new Float64Array(BAND_MAX_BIN), im: new Float64Array(BAND_MAX_BIN)};
       for (let k = 0; k < BAND_MAX_BIN; k++) {
-        this.#turnR[k] = Math.cos(TWO_PI$1*k/BAND_FFT);
-        this.#turnI[k] = -Math.sin(TWO_PI$1*k/BAND_FFT);
+        this.#turnR[k] = Math.cos(TWO_PI$2*k/BAND_FFT);
+        this.#turnI[k] = -Math.sin(TWO_PI$2*k/BAND_FFT);
       }
       this.reset();
     }
@@ -2437,12 +2878,13 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       this.#failures.set(key, list);
     }
 
-    /** has the candidate failed before, and has its band not changed since? */
-    wouldFail({freq, time}, depth) {
+    /** has the candidate failed before, and has its band not changed since? apriori: known bits will be tried, which may
+     * succeed where nothing else did */
+    wouldFail({freq, time}, depth, apriori) {
       const low = Math.max(Math.trunc(freq - FREQ_SEARCH - BAND_BELOW*BAUD) - 1, 0);
       const high = Math.min(Math.trunc(freq + FREQ_SEARCH + BAND_ABOVE*BAUD) + 2, BAND_BLOCKS);
       return (this.#failures.get(`${freq} ${time}`) ?? []).some(failure => {
-        if (failure.how !== FAILED_SYNC && failure.depth !== depth) return false;
+        if (failure.how !== FAILED_SYNC && (apriori || failure.depth !== depth)) return false;
         let moved = 0;                       // amplitudes add up at worst
         for (const change of this.#changes.slice(failure.pass + 1)) moved += Math.sqrt(change[high] - change[low]);
         return moved*moved <= REUSE_CHANGE*(this.#energy[high] - this.#energy[low]);
@@ -2529,18 +2971,18 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   /** Nuttall window */
   function nuttallWindow(length) {
-    return Float64Array.from({length}, (_, i) => NUTTALL.reduce((sum, a, k) => sum + a*Math.cos(k*TWO_PI$1*i/length), 0));
+    return Float64Array.from({length}, (_, i) => NUTTALL.reduce((sum, a, k) => sum + a*Math.cos(k*TWO_PI$2*i/length), 0));
   }
 
   const LAGS = 2*SYNC_LAG_MAX + 1;
-  const TOP_TONE = 2*(COSTAS_LEN$1 - 1);       // highest tone of a Costas array, in bins
-  const ARRAY_STEP = SYMBOL_STEPS*COSTAS_STEP$1;            // spectra from one Costas array to the next
+  const TOP_TONE = 2*(COSTAS_LEN$2 - 1);       // highest tone of a Costas array, in bins
+  const ARRAY_STEP = SYMBOL_STEPS*COSTAS_STEP$2;            // spectra from one Costas array to the next
   // Spectra are kept by bin, one row per bin. The rows have zeros at both ends for lags
   // that run off the recording.
   const FIRST$1 = -SYNC_LAG_MAX + SYNC_LAG_START - 1;       // spectrum of the first symbol at the first lag
   const PAD = SYNC_PAD;                      // at least -FIRST
   const ROW = PAD + SYNC_SPECTRA + SYNC_PAD_END;
-  const TONE_SPAN = SYMBOL_STEPS*COSTAS_LEN$1;
+  const TONE_SPAN = SYMBOL_STEPS*COSTAS_LEN$2;
 
   class Search {
     #spectrum = new PowerSpectrum(SPEC_FFT$1);
@@ -2580,10 +3022,10 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
      * mean of the other tones; the first array may be missing. */
     #match(audio, at, low, count) {
       this.#spectra(audio, at, low, count + TOP_TONE);
-      const s = this.#rows, tones = this.#tones, pairs = this.#pairs, others = COSTAS_LEN$1 - 1;
+      const s = this.#rows, tones = this.#tones, pairs = this.#pairs, others = COSTAS_LEN$2 - 1;
       const near = new Float64Array(count), any = new Float64Array(count), nearLag = new Int32Array(count), anyLag = new Int32Array(count);
       // where the 7 tones are, relative to the first bin and spectrum
-      const [o0, o1, o2, o3, o4, o5, o6] = COSTAS$1.map((tone, n) => 2*tone*ROW + SYMBOL_STEPS*n);
+      const [o0, o1, o2, o3, o4, o5, o6] = COSTAS$2.map((tone, n) => 2*tone*ROW + SYMBOL_STEPS*n);
       const n2 = 2*SYMBOL_STEPS, n4 = 4*SYMBOL_STEPS, n6 = 6*SYMBOL_STEPS;        // 2, 4 and 6 symbols
       const r1 = 2*ROW, r2 = 4*ROW, r3 = 6*ROW, r4 = 8*ROW, r5 = 10*ROW, r6 = 12*ROW;
       for (let i = 0; i < count; i++) {
@@ -2693,7 +3135,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   // before and after are integrals of the pulses of the two neighbours. They change only near
   // the ends of the symbol, so in between the phasor just rotates.
 
-  const STEP = TWO_PI$1/SYMBOL_SAMPLES;
+  const STEP = TWO_PI$2/SYMBOL_SAMPLES;
   const before = new Float64Array(SYMBOL_SAMPLES + 1), after = new Float64Array(SYMBOL_SAMPLES + 1);
   for (let u = 0; u < SYMBOL_SAMPLES; u++) {
     before[u + 1] = before[u] + STEP*gfskPulse((u + 1)/SYMBOL_SAMPLES + 0.5);
@@ -2703,11 +3145,11 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   let edge = 0;                              // samples at each end where they change
   while (BEFORE_END - before[edge] > PULSE_FLAT || after[SYMBOL_SAMPLES - edge] > PULSE_FLAT) edge += PHASE_BLOCK;
 
-  const DIFFS = 2*TONES$1 - 1;                 // differences of two tones: -7 ... 7
+  const DIFFS = 2*TONES$2 - 1;                 // differences of two tones: -7 ... 7
   const headR = new Float64Array(DIFFS*edge), headI = new Float64Array(DIFFS*edge);
   const tailR = new Float64Array(DIFFS*edge), tailI = new Float64Array(DIFFS*edge);
   for (let d = 0; d < DIFFS; d++) {
-    const diff = d - TONES$1 + 1;
+    const diff = d - TONES$2 + 1;
     for (let u = 0; u < edge; u++) {
       const a = diff*(before[u] - BEFORE_END), b = diff*after[SYMBOL_SAMPLES - edge + u];
       headR[d*edge + u] = Math.cos(a); headI[d*edge + u] = Math.sin(a);
@@ -2715,7 +3157,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     }
   }
   const RAMP = SYMBOL_SAMPLES/RAMP_FRACTION;
-  const ramp = Float64Array.from({length: RAMP}, (_, i) => (1 - Math.cos(TWO_PI$1*i/(2*RAMP)))/2);
+  const ramp = Float64Array.from({length: RAMP}, (_, i) => (1 - Math.cos(TWO_PI$2*i/(2*RAMP)))/2);
 
   const phasorR = new Float32Array(SIGNAL_SAMPLES), phasorI = new Float32Array(SIGNAL_SAMPLES);
   const turnR = new Float64Array(PHASE_BLOCK), turnI = new Float64Array(PHASE_BLOCK);
@@ -2730,9 +3172,9 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   /** fills phasorR and phasorI for a transmission */
   function makePhasor(tones, freq) {
     let phase = 0;
-    for (let n = 0; n < SYMBOLS$1; n++) {
-      const tone = tones[n], left = tones[Math.max(n - 1, 0)] - tone, right = tones[Math.min(n + 1, SYMBOLS$1 - 1)] - tone;
-      const speed = TWO_PI$1*freq/SAMPLE_RATE + tone*STEP, at = n*SYMBOL_SAMPLES;
+    for (let n = 0; n < SYMBOLS$2; n++) {
+      const tone = tones[n], left = tones[Math.max(n - 1, 0)] - tone, right = tones[Math.min(n + 1, SYMBOLS$2 - 1)] - tone;
+      const speed = TWO_PI$2*freq/SAMPLE_RATE + tone*STEP, at = n*SYMBOL_SAMPLES;
       // the constant phase after the first edge is put in from the start
       let r = Math.cos(phase + left*BEFORE_END), q = Math.sin(phase + left*BEFORE_END);
       const jumpR = Math.cos(speed*PHASE_BLOCK), jumpI = Math.sin(speed*PHASE_BLOCK);
@@ -2746,9 +3188,9 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
         q = r*jumpI + q*jumpR;
         r = t;
       }
-      if (left) rotate(at, edge, headR, headI, (left + TONES$1 - 1)*edge);
-      if (right) rotate(at + SYMBOL_SAMPLES - edge, edge, tailR, tailI, (right + TONES$1 - 1)*edge);
-      phase = (phase + speed*SYMBOL_SAMPLES + left*BEFORE_END + right*AFTER_END) % TWO_PI$1;
+      if (left) rotate(at, edge, headR, headI, (left + TONES$2 - 1)*edge);
+      if (right) rotate(at + SYMBOL_SAMPLES - edge, edge, tailR, tailI, (right + TONES$2 - 1)*edge);
+      phase = (phase + speed*SYMBOL_SAMPLES + left*BEFORE_END + right*AFTER_END) % TWO_PI$2;
     }
     for (let i = 0, j = SIGNAL_SAMPLES - RAMP; i < RAMP; i++, j++) {
       phasorR[i] *= ramp[i]; phasorI[i] *= ramp[i];
@@ -2759,10 +3201,10 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   // ---- the filter --------------------------------------------------------------------------
 
   const HALF = FILTER_BLOCKS/2;
-  const blockC = Float64Array.from({length: SUB_BLOCK}, (_, i) => Math.cos(TWO_PI$1*i/FILTER_LEN));
-  const blockS = Float64Array.from({length: SUB_BLOCK}, (_, i) => Math.sin(TWO_PI$1*i/FILTER_LEN));
-  const turnC = Float64Array.from({length: FILTER_BLOCKS}, (_, i) => Math.cos(TWO_PI$1*i/FILTER_BLOCKS));
-  const turnS = Float64Array.from({length: FILTER_BLOCKS}, (_, i) => Math.sin(TWO_PI$1*i/FILTER_BLOCKS));
+  const blockC = Float64Array.from({length: SUB_BLOCK}, (_, i) => Math.cos(TWO_PI$2*i/FILTER_LEN));
+  const blockS = Float64Array.from({length: SUB_BLOCK}, (_, i) => Math.sin(TWO_PI$2*i/FILTER_LEN));
+  const turnC = Float64Array.from({length: FILTER_BLOCKS}, (_, i) => Math.cos(TWO_PI$2*i/FILTER_BLOCKS));
+  const turnS = Float64Array.from({length: FILTER_BLOCKS}, (_, i) => Math.sin(TWO_PI$2*i/FILTER_BLOCKS));
   const lineAt = Float64Array.from({length: SUB_BLOCK}, (_, i) => i/SUB_BLOCK);
 
   const filterWindow = j => Math.cos(Math.PI*j/FILTER_LEN)**2;
@@ -2879,7 +3321,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   // With refineFix the last two stages are repeated. The second round starts again from the
   // decodes of the first stage, subtracts them with the corrected time refinement, and reports
   // only messages that the first round did not. The first round is not affected by it, so
-  // nothing it decodes can be lost.
+  // nothing it decodes can be lost. With extraDeep the first round has the corrected refinement
+  // and the second round, at depth 3, the other one.
 
   // A signal can start before the recording or run past its end, so there are zeros around it.
   const FIRST = 27000, LAST = FIRST + SLOT_SAMPLES, AUDIO = LAST + 10000;
@@ -2896,16 +3339,17 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   }
 
   function checked(options) {
-    const {depth = DEPTH_NORMAL, low = BAND_LOW, high = BAND_HIGH, qsoFreq = QSO_FREQ, refineFix = false,
+    const {depth = DEPTH_NORMAL, low = BAND_LOW, high = BAND_HIGH, qsoFreq = QSO_FREQ, extraDeep = false, refineFix = false,
       apriori = false, myCall = '', hisCall = '', qsoState = 0} = options;
     if (![DEPTH_FAST, DEPTH_NORMAL, DEPTH_DEEP].includes(depth)) throw new RangeError(`depth must be 1, 2 or 3, not ${depth}`);
+    if (extraDeep && depth < DEPTH_NORMAL) throw new RangeError('extraDeep needs depth 2 or 3');
     if (!(low <= high)) throw new RangeError(`the band from ${low} to ${high} Hz is empty`);
     if (!AP_TYPES[qsoState]) throw new RangeError(`qsoState must be 0 to ${AP_TYPES.length - 1}, not ${qsoState}`);
     let lowHz = low, highHz = high;          // keep clear of the edges of the filter
     const width = high - low;
     if (lowHz < BAND_LOW_LIMIT) { lowHz = BAND_LOW_LIMIT; if (width < BAND_MIN_WIDTH) highHz = lowHz + width; }
     if (highHz > BAND_HIGH_LIMIT) { highHz = BAND_HIGH_LIMIT; if (width < BAND_MIN_WIDTH) lowHz = highHz - width; }
-    return {depth, low: lowHz, high: highHz, qsoFreq, refineFix, apriori, myCall: myCall.toUpperCase(), hisCall: hisCall.toUpperCase(), qsoState};
+    return {depth, low: lowHz, high: highHz, qsoFreq, extraDeep, refineFix, apriori, myCall: myCall.toUpperCase(), hisCall: hisCall.toUpperCase(), qsoState};
   }
 
   class Decoder {
@@ -2929,7 +3373,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     decode(samples, options = {}) {
       this.#samples = samples;
       this.#options = checked(options);
-      const {depth, refineFix, apriori, myCall, hisCall} = this.#options;
+      const {depth, extraDeep, refineFix, apriori, myCall, hisCall} = this.#options;
       for (const call of [myCall, hisCall]) if (call) this.calls.add(call);
       this.#apriori = apriori ? aprioriMessages(this.#options) : null;
       this.#messages = [];
@@ -2939,12 +3383,12 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       this.#band.reset();
       if (depth === DEPTH_FAST) this.#passes(PASSES_FAST, SYNCMIN_NORMAL, this.#apriori, 0);
       else {
-        this.#passes(PASSES_FULL, SYNCMIN_EARLY, null, 0);
+        this.#passes(PASSES_FULL, extraDeep ? SYNCMIN_TRACK : SYNCMIN_EARLY, null, 0);
         const early = this.#signals.length;
         this.#lastStages(early, false);
         // The second round would do nothing new if no signal of the first stage is refined.
-        const refined = depth === DEPTH_DEEP || this.#signals.slice(0, early).some(s => !isEarly(s));
-        if (refineFix && refined) this.#lastStages(early, true);
+        const refined = extraDeep || depth === DEPTH_DEEP || this.#signals.slice(0, early).some(s => !isEarly(s));
+        if ((refineFix || (extraDeep && depth === DEPTH_DEEP)) && refined) this.#lastStages(early, true);
       }
       const messages = this.#messages;
       this.#samples = this.#audio = this.#second = this.#signals = null;
@@ -2952,23 +3396,24 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     }
 
     /** the middle and the full stage; early: how many signals the first stage found */
-    #lastStages(early, fix) {
-      const {depth} = this.#options, deep = depth === DEPTH_DEEP, signals = this.#signals;
-      if (deep || !fix) {                    // at depth 2 this stage refines nothing, so it is the same in both rounds
+    #lastStages(early, secondRound) {
+      const {depth, extraDeep} = this.#options, deep = depth === DEPTH_DEEP, signals = this.#signals;
+      const fix = extraDeep ? !secondRound : secondRound, refine = extraDeep || deep;
+      if (refine || !secondRound) {          // else this stage refines nothing, so it is the same in both rounds
         this.#second = toAudio(this.#samples);
-        for (const s of signals.slice(0, early)) if (isEarly(s)) subtractSignal(this.#second, FIRST, LAST, s, deep, fix);
+        for (const s of signals.slice(0, early)) if (isEarly(s)) subtractSignal(this.#second, FIRST, LAST, s, refine, fix);
       }
       // continue from there, with the end as received
       this.#audio = toAudio(this.#samples);
       this.#audio.set(this.#second.subarray(0, FIRST + MIDDLE_SAMPLES));
       for (const s of signals.slice(0, early)) if (!isEarly(s)) subtractSignal(this.#audio, FIRST, LAST, s, true, fix);
-      this.#passes(PASSES_FULL, deep ? SYNCMIN_DEEP : SYNCMIN_NORMAL, this.#apriori, early, fix);
+      this.#passes(PASSES_FULL, extraDeep ? SYNCMIN_TRACK : deep ? SYNCMIN_DEEP : SYNCMIN_NORMAL, this.#apriori, early, secondRound);
     }
 
     /** Decodes and subtracts the signals in the audio. before: how many of the signals were
      * already known at the start of this round. */
     #passes(count, threshold, apriori, before, secondRound = false) {
-      const {depth, low, high, qsoFreq} = this.#options, band = this.#band, audio = this.#audio, signals = this.#signals;
+      const {depth, extraDeep, low, high, qsoFreq} = this.#options, band = this.#band, audio = this.#audio, signals = this.#signals;
       const lowBin = Math.max(Math.round(low/SPEC_DF$1), 1), highBin = Math.round(high/SPEC_DF$1);
       if (Math.round(SYNC_PERCENTILE*(highBin - lowBin + 1)) < 1) return;
       // the signals this round knows; those of the first round do not count as found again
@@ -2985,9 +3430,9 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
         this.sync ??= {match, low: lowBin, threshold};
 
         // All candidates of a pass see the same audio. Their results are used afterwards.
-        const context = {depth: passDepth, calls: this.calls, apriori, qsoFreq}, results = [];
+        const context = {depth: passDepth, extraDeep, calls: this.calls, apriori, qsoFreq}, results = [];
         for (const candidate of candidates) {
-          if (band.wouldFail(candidate, passDepth)) continue;
+          if (band.wouldFail(candidate, passDepth, apriori !== null)) continue;
           const level = noise[Math.round(candidate.freq/SPEC_DF$1) - lowBin];
           const result = decodeCandidate(band.spectrum, candidate.freq, candidate.time, DB_PER_BEL**((level - BASE_REF_DB)/DB_PER_BEL), context);
           if (result.failed === undefined) results.push({...result, sync: candidate.sync});
@@ -3044,19 +3489,19 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
    * rate: samples per second. Throws a MessageError if FT8 cannot send the message. */
   function encode(message, {freq = BASEBAND_FT8, rate = RATE_LOW} = {}) {
     const tones = messageTones(message), n = Math.trunc(rate/BAUD);           // samples per symbol
-    const pulse = Float64Array.from({length: PULSE_SYMBOLS*n}, (_, i) => TWO_PI$1/n*gfskPulse((i + 1)/n - PULSE_SYMBOLS/2));
-    const out = new Float32Array(SYMBOLS$1*n), carrier = TWO_PI$1*freq/rate;
+    const pulse = Float64Array.from({length: PULSE_SYMBOLS*n}, (_, i) => TWO_PI$2/n*gfskPulse((i + 1)/n - PULSE_SYMBOLS/2));
+    const out = new Float32Array(SYMBOLS$2*n), carrier = TWO_PI$2*freq/rate;
     let phase = 0;
-    for (let s = 0, i = 0; s < SYMBOLS$1; s++) {
-      const left = tones[Math.max(s - 1, 0)], tone = tones[s], right = tones[Math.min(s + 1, SYMBOLS$1 - 1)];
+    for (let s = 0, i = 0; s < SYMBOLS$2; s++) {
+      const left = tones[Math.max(s - 1, 0)], tone = tones[s], right = tones[Math.min(s + 1, SYMBOLS$2 - 1)];
       for (let u = 0; u < n; u++, i++) {
         out[i] = Math.sin(phase);
-        phase = (phase + carrier + right*pulse[u] + tone*pulse[n + u] + left*pulse[2*n + u]) % TWO_PI$1;
+        phase = (phase + carrier + right*pulse[u] + tone*pulse[n + u] + left*pulse[2*n + u]) % TWO_PI$2;
       }
     }
     const ramp = Math.round(n/RAMP_FRACTION);
     for (let i = 0; i < ramp; i++) {
-      const c = Math.cos(TWO_PI$1*i/(2*ramp));
+      const c = Math.cos(TWO_PI$2*i/(2*ramp));
       out[i] *= (1 - c)/2;
       out[out.length - ramp + i] *= (1 + c)/2;
     }
@@ -3362,7 +3807,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   }
 
   function drawMessages(picture, bottom, low, messages, set, rowAt, rowPixels) {
-    const signalWidth = Math.round(TONES$1*BAUD/SPEC_DF), signalHeight = Math.trunc(SIGNAL_SAMPLES/SPEC_STEP + 0.5)*rowPixels;
+    const signalWidth = Math.round(TONES$2*BAUD/SPEC_DF), signalHeight = Math.trunc(SIGNAL_SAMPLES/SPEC_STEP + 0.5)*rowPixels;
     const places = messages.map(({message, freq, dt}, index) => ({
       text: `${index} ${message}`.slice(0, LABEL_CHARS).trimEnd(),
       x: Math.round(freq/SPEC_DF) - low, y: clamp(rowAt(dt + NOMINAL_START), 0, bottom - 1)

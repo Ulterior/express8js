@@ -7,6 +7,7 @@ import {orderedStatistics} from './osd.js';
 import {encode} from './ldpc.js';
 import {baseCall, isStandardCall, messageType, pack, unpack} from './message.js';
 import {Callsigns} from './callsigns.js';
+import {ALL_MODELS, FIRST_ONLY, prepare, quickTest, track} from './track.js';
 
 const {COSTAS, COSTAS_ARRAYS, COSTAS_LEN, COSTAS_STEP, DATA_SYMBOLS, DOWN_FFT, DOWN_SAMPLES, DOWN_SYMBOL, LDPC_N, SYMBOLS,
   SYMBOL_BITS, TAPER_BINS, TONES, TWO_PI} = C;
@@ -308,39 +309,86 @@ export function aprioriMessages({myCall, hisCall, qsoState}) {
     if (type === C.AP_MYCALL) put(type, message('RRR'), i => i < C.AP_CALL_BITS || typeBits(i));
     else if (!hisCall || !baseCall(hisCall)) continue;
     else if (type === C.AP_BOTH_CALLS) put(type, message('RRR'), i => i < 2*C.AP_CALL_BITS || typeBits(i));
-    else put(type, message({[C.AP_RRR]: 'RRR', [C.AP_73]: '73', [C.AP_RR73]: 'RR73'}[type]), i => i < all);
+    else if (type === C.AP_RR73_REPORT) {  // the number after that of RRR
+      put(C.AP_RR73, message('RRR'), i => i < all);
+      types.at(-1).bits[C.I3_BIT - 1] = 1;
+    } else put(type, message({[C.AP_RRR]: 'RRR', [C.AP_73]: '73', [C.AP_RR73]: 'RR73'}[type]), i => i < all);
   }
   return types;
 }
 
 const withKnown = new Float64Array(LDPC_N);
 /** the soft bits with the known ones made certain */
-function insertKnown({bits, known}) {
+function insertKnown({bits, known}, set = llr[0]) {
   let most = 0;
-  for (let i = 0; i < LDPC_N; i++) most = Math.max(most, Math.abs(llr[0][i]));
-  for (let i = 0; i < LDPC_N; i++) withKnown[i] = known[i] ? C.AP_LLR_GAIN*most*(bits[i] ? 1 : -1) : llr[0][i];
+  for (let i = 0; i < LDPC_N; i++) most = Math.max(most, Math.abs(set[i]));
+  for (let i = 0; i < LDPC_N; i++) withKnown[i] = known[i] ? C.AP_LLR_GAIN*most*(bits[i] ? 1 : -1) : set[i];
   return withKnown;
 }
 
 // ---- error correction ----------------------------------------------------------------
 
-const word = new Uint8Array(LDPC_N), sums = [new Float64Array(LDPC_N), new Float64Array(LDPC_N)];
+const word = new Uint8Array(LDPC_N), sums = Array.from({length: C.OSD_MAX_TRIES}, () => new Float64Array(LDPC_N));
+const NO_OSD = -1, OSD_ON_BITS = 0;       // otherwise the number of sums from belief propagation that OSD tries
+const triesAt = {[C.DEPTH_FAST]: NO_OSD, [C.DEPTH_NORMAL]: OSD_ON_BITS, [C.DEPTH_DEEP]: C.OSD_TRIES_DEEP};
 
 /** Finds the codeword for a set of soft bits and writes it to word. Returns the number of
- * errors corrected and their weight, or null. */
-function correct(set, known, depth) {
-  const tries = depth === C.DEPTH_DEEP ? C.OSD_TRIES_DEEP : 0;
+ * errors corrected and their weight, or null. learnt: see beliefPropagation */
+function correct(set, known, tries, learnt = null) {
+  const tried = sums.slice(0, Math.max(tries, 0));
   let errors = 0;
-  if (beliefPropagation(set, known, sums.slice(0, tries), word)) {
+  if (beliefPropagation(set, known, tried, word, learnt)) {
     for (let i = 0; i < LDPC_N; i++) if (word[i] ? set[i] < 0 : set[i] > 0) errors++;
   } else {
-    const sets = depth === C.DEPTH_FAST ? [] : tries ? sums : [set];
-    for (const s of sets) if ((errors = orderedStatistics(s, known, word)) > 0) break;
+    for (const s of tries === OSD_ON_BITS ? [set] : tried) if ((errors = orderedStatistics(s, known, word)) > 0) break;
     if (errors <= 0) return null;
   }
   let distance = 0;
   for (let i = 0; i < LDPC_N; i++) if ((set[i] >= 0 ? 1 : 0) !== word[i]) distance += Math.abs(set[i]);
   return errors > C.MAX_HARD_ERRORS || !word.includes(1) ? null : {errors, distance};
+}
+
+const tracked = new Float64Array(LDPC_N), learnt = new Float64Array(LDPC_N), prior = new Float64Array(LDPC_N);
+
+/** Is there a signal at all? If so, tracked gets the soft bits of the channel tracker. */
+function trackSignal() {
+  if (quickTest(tonePower) < C.TRACK_QUICK) return false;
+  prepare(tonePower, ampR, ampI);
+  return track(FIRST_ONLY, null, null, null) >= C.TRACK_FIRST && track(ALL_MODELS, null, null, tracked) >= C.TRACK_ALL;
+}
+
+/** Error correction of the soft bits of the tracker. If it fails, what it has learnt about the bits helps the tracker
+ * to tell the tones apart, and it tries again. */
+function correctTracked(tries) {
+  const set = tracked.slice();
+  let found = correct(set, null, tries, learnt);
+  for (let round = 1; round <= C.TRACK_ROUNDS && !found; round++) {
+    for (let i = 0; i < LDPC_N; i++) prior[i] = Math.max(Math.min(C.TRACK_FEEDBACK*(learnt[i] - set[i]), C.TRACK_FEEDBACK_MAX), -C.TRACK_FEEDBACK_MAX);
+    track(ALL_MODELS, null, prior, set);
+    found = correct(set, null, round === C.TRACK_ROUNDS ? tries : NO_OSD, learnt);
+  }
+  return found;
+}
+
+/** The soft bits of the tracker with the known ones made certain. Known bits mean known tones, which help it like the sync
+ * symbols do. */
+function trackKnown(message) {
+  const set = new Float64Array(LDPC_N);
+  for (let i = 0; i < LDPC_N; i++) prior[i] = !message.known[i] ? 0 : message.bits[i] ? C.TRACK_KNOWN : -C.TRACK_KNOWN;
+  prepare(tonePower, ampR, ampI);
+  track(ALL_MODELS, null, prior, set);
+  return insertKnown(message, set);
+}
+
+/** Is this message a much better explanation of the recording than a random one? The error correction finds some codeword
+ * near any soft bits if it searches long enough. Among 2^77 messages one is by chance better than the average by a factor of
+ * 2^77, so a real one has to be better than that; by less if some bits were known. */
+function believable(tones, known) {
+  const unknown = known ? known.subarray(0, C.MSG_BITS).filter(k => !k).length : C.MSG_BITS;
+  prepare(tonePower, ampR, ampI, tones);
+  const message = track(ALL_MODELS, tones, null, null), any = track(ALL_MODELS, null, null, null);
+  prepare(tonePower, ampR, ampI);          // as it was
+  return message - any - Math.LN2*unknown >= -C.TRACK_CHECK_SLACK - C.TRACK_CHECK_SHARE*any;
 }
 
 /** Signal-to-noise ratio in dB. noise: power of the noise in a bin of the sync search */
@@ -351,13 +399,17 @@ function snrOf(tones, noise) {
   return C.DB_PER_BEL*Math.log10(ratio > C.SNR_RATIO_MIN ? ratio : C.SNR_RATIO_FLOOR) - C.SNR_BANDWIDTH_DB;
 }
 
+// The sets of soft bits: 0 is from 1 symbol, which is enough for strong signals. After those of the tracker the rest finds few more,
+// so depth 2 leaves it out.
+const SETS_NORMAL = [0, 1, 2, 3], SETS_EXTRA = [0, C.TRACK_LLR], SETS_EXTRA_DEEP = [0, C.TRACK_LLR, 1, 2, 3];
+
 /** Decodes one candidate.
  *   spectrum: of the recording, {re, im}
  *   freq, time: of the candidate; noise: see snrOf
- *   context: {depth, calls, apriori, qsoFreq}, apriori from aprioriMessages() or null
+ *   context: {depth, extraDeep, calls, apriori, qsoFreq}, apriori from aprioriMessages() or null
  * Returns {bits, tones, freq, time, snr, errors, distance, ap}, or {failed}, where failed is
  * FAILED_SYNC, FAILED or 0 (may succeed if tried again). */
-export function decodeCandidate(spectrum, freq, time, noise, {depth, calls, apriori, qsoFreq}) {
+export function decodeCandidate(spectrum, freq, time, noise, {depth, extraDeep, calls, apriori, qsoFreq}) {
   downsample(spectrum, freq);
   const nominal = Math.round((time + C.NOMINAL_START)*C.DOWN_RATE);
   let start = bestStart(nominal - C.TIME_SEARCH, nominal + C.TIME_SEARCH, 0);
@@ -372,14 +424,27 @@ export function decodeCandidate(spectrum, freq, time, noise, {depth, calls, apri
   const good = syncSymbols(start);
   if (good <= C.SYNC_REJECT) return {failed: FAILED_SYNC};
   softBits(start);
-  for (let pass = 0; pass < C.LLR_SETS + (apriori?.length ?? 0); pass++) {
-    const extra = pass < C.LLR_SETS ? null : apriori[pass - C.LLR_SETS];
+  let sets = SETS_NORMAL, tries = triesAt[depth];
+  if (extraDeep) {
+    const deep = depth === C.DEPTH_DEEP;
+    sets = deep ? SETS_EXTRA_DEEP : SETS_EXTRA;
+    tries = deep ? C.OSD_MAX_TRIES : C.TRACK_OSD_TRIES;
+    if (!trackSignal()) {
+      if (Math.abs(freq - qsoFreq) > C.QSO_NEAR) return {failed: FAILED_SYNC};
+      if (!apriori) return {failed: FAILED};
+      sets = [];                           // near the contact, known bits may still help
+    }
+  }
+  for (const pass of [...sets, ...apriori ?? []]) {
+    const extra = typeof pass === 'object' ? pass : null;
     if (extra && extra.type >= C.AP_BOTH_CALLS && Math.abs(freq - qsoFreq) > C.AP_WIDTH) continue;
-    const found = correct(extra ? insertKnown(extra) : llr[pass], extra && extra.known, depth);
+    const found = extra ? correct(extraDeep ? trackKnown(extra) : insertKnown(extra), extra.known, tries)
+      : pass === C.TRACK_LLR ? correctTracked(tries) : correct(llr[pass], null, tries);
     if (!found) continue;
     const bits = word.slice(0, C.MSG_BITS);
     if (unpack(bits, calls, {learn: false}) === null) continue;
     const tones = tonesOf(bits), snr = snrOf(tones, noise);
+    if (extraDeep && found.errors > C.TRACK_CHECK_ERRORS && !believable(tones, extra && extra.known)) continue;
     if (good <= C.SYNC_WEAK && snr < C.SNR_MIN) return {failed: 0};      // too weak to be believed
     return {bits, tones, freq, time, snr: Math.max(snr, C.SNR_MIN), ...found, ap: extra ? extra.type : 0};
   }
