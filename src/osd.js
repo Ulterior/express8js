@@ -8,13 +8,14 @@
 // hashing the 14-bit parity patterns of all pairs. The pairs are added as the outer bit
 // advances, so each triple turns up once. The result is the codeword with the smallest
 // weighted distance.
-import {LDPC_K, LDPC_N, LLR_LIMIT, OSD_HASH_BITS, OSD_MAX_ERRORS, OSD_PIVOT_EXTRA, OSD_TEST_BITS} from './constants.js';
+import {BITS_ALTERNATE, BITS_BYTES, BITS_NIBBLES, BITS_PAIRS, BYTE_BITS, CODE_WORD_BITS, CODE_WORD_MASK, CODE_WORD_SHIFT, LDPC_K,
+  LDPC_N, LLR_LIMIT, OSD_HASH_BITS, OSD_MAX_ERRORS, OSD_PIVOT_EXTRA, OSD_TEST_BITS} from './constants.js';
 import {crcOf, parityOf} from './ldpc.js';
 
-const WORD = 32, WORDS = Math.ceil(LDPC_N/WORD);        // a codeword is a row of 6 words
-const PARITY_WORD = LDPC_K >> 5, PARITY_SHIFT = LDPC_K & 31;           // where the parity bits start
+const WORDS = Math.ceil(LDPC_N/CODE_WORD_BITS);       // a codeword is a row of 6 words
+const PARITY_WORD = LDPC_K >> CODE_WORD_SHIFT, PARITY_SHIFT = LDPC_K & CODE_WORD_MASK;           // where the parity bits start
 const PARITY_MASK = -1 << PARITY_SHIFT;
-const HIGH_MASK = 2**(OSD_TEST_BITS - WORD) - 1, HASH_SIZE = 1 << OSD_HASH_BITS, HASH_MASK = HASH_SIZE - 1;
+const HIGH_MASK = 2**(OSD_TEST_BITS - CODE_WORD_BITS) - 1, HASH_SIZE = 1 << OSD_HASH_BITS, HASH_MASK = HASH_SIZE - 1;
 
 const g = new Int32Array(LDPC_K*WORDS);    // the generator matrix, one row per information bit
 const weight = new Float64Array(LDPC_N), column = new Uint8Array(LDPC_N);
@@ -25,14 +26,14 @@ const head = new Uint16Array(HASH_SIZE), next = new Uint16Array(LDPC_K*LDPC_K/2)
 const pairA = new Uint8Array(next.length), pairB = new Uint8Array(next.length);
 
 function ones(x) {
-  x -= x >>> 1 & 0x55555555;
-  x = (x & 0x33333333) + (x >>> 2 & 0x33333333);
-  return Math.imul(x + (x >>> 4) & 0x0f0f0f0f, 0x01010101) >>> 24;
+  x -= x >>> 1 & BITS_ALTERNATE;
+  x = (x & BITS_PAIRS) + (x >>> 2 & BITS_PAIRS);
+  return Math.imul(x + (x >>> 4) & BITS_NIBBLES, BITS_BYTES) >>> CODE_WORD_BITS - BYTE_BITS;
 }
 /** parity bits 0-31 and 32-39 of a word */
-const lowBits = w => w[PARITY_WORD] >>> PARITY_SHIFT | w[PARITY_WORD + 1] << WORD - PARITY_SHIFT;
-const highBits = w => (w[PARITY_WORD + 1] >>> PARITY_SHIFT | w[PARITY_WORD + 2] << WORD - PARITY_SHIFT) & HIGH_MASK;
-const bitAt = (w, i) => w[i >> 5] >>> (i & 31) & 1;
+const lowBits = w => w[PARITY_WORD] >>> PARITY_SHIFT | w[PARITY_WORD + 1] << CODE_WORD_BITS - PARITY_SHIFT;
+const highBits = w => (w[PARITY_WORD + 1] >>> PARITY_SHIFT | w[PARITY_WORD + 2] << CODE_WORD_BITS - PARITY_SHIFT) & HIGH_MASK;
+const bitAt = (w, i) => w[i >> CODE_WORD_SHIFT] >>> (i & CODE_WORD_MASK) & 1;
 
 /** out = w with row r of the matrix added */
 function addRow(out, w, r) {
@@ -45,7 +46,7 @@ function distance(w, first, sum, limit) {
     if (first && k === PARITY_WORD) x &= PARITY_MASK;
     while (x) {
       const bit = x & -x;
-      sum += weight[k*WORD + 31 - Math.clz32(bit)];
+      sum += weight[k*CODE_WORD_BITS + CODE_WORD_MASK - Math.clz32(bit)];
       if (sum >= limit) return limit;
       x ^= bit;
     }
@@ -58,20 +59,20 @@ function distance(w, first, sum, limit) {
 function reduce() {
   g.fill(0);
   for (let c = 0; c < LDPC_N; c++) {
-    const k = c >> 5, bit = 1 << (c & 31), from = column[c];
+    const k = c >> CODE_WORD_SHIFT, bit = 1 << (c & CODE_WORD_MASK), from = column[c];
     if (from < LDPC_K) g[from*WORDS + k] |= bit;
     else for (let r = 0, p = (from - LDPC_K)*LDPC_K; r < LDPC_K; r++) if (parityOf[p + r]) g[r*WORDS + k] |= bit;
   }
   for (let i = 0; i < LDPC_K; i++) {
-    const pivot = i*WORDS, k = i >> 5, bit = 1 << (i & 31);
+    const pivot = i*WORDS, k = i >> CODE_WORD_SHIFT, bit = 1 << (i & CODE_WORD_MASK);
     if (!(g[pivot + k] & bit)) {           // swap in the next column that has this row
       let c = i + 1;
-      while (c < LDPC_K + OSD_PIVOT_EXTRA && !(g[pivot + (c >> 5)] >>> (c & 31) & 1)) c++;
+      while (c < LDPC_K + OSD_PIVOT_EXTRA && !(g[pivot + (c >> CODE_WORD_SHIFT)] >>> (c & CODE_WORD_MASK) & 1)) c++;
       if (c === LDPC_K + OSD_PIVOT_EXTRA) continue;
-      const kc = c >> 5, sc = c & 31;
+      const kc = c >> CODE_WORD_SHIFT, sc = c & CODE_WORD_MASK;
       for (let r = 0; r < LDPC_K*WORDS; r += WORDS) {
-        const differ = (g[r + k] >>> (i & 31) ^ g[r + kc] >>> sc) & 1;
-        g[r + k] ^= differ << (i & 31);
+        const differ = (g[r + k] >>> (i & CODE_WORD_MASK) ^ g[r + kc] >>> sc) & 1;
+        g[r + k] ^= differ << (i & CODE_WORD_MASK);
         g[r + kc] ^= differ << sc;
       }
       const t = column[i]; column[i] = column[c]; column[c] = t;
@@ -99,7 +100,7 @@ export function orderedStatistics(llr, known, word) {
   let count = 0;                           // the bits that may be flipped
   for (let i = 0; i < LDPC_N; i++) {
     weight[i] = size[column[i]];
-    if (llr[column[i]] >= 0) hard[i >> 5] |= 1 << (i & 31);
+    if (llr[column[i]] >= 0) hard[i >> CODE_WORD_SHIFT] |= 1 << (i & CODE_WORD_MASK);
     if (i < LDPC_K && !(known && known[column[i]])) free[count++] = i;
   }
   // no flips: where the codeword of the reliable bits differs from the hard decisions

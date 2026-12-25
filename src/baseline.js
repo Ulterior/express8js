@@ -1,7 +1,7 @@
 // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
 // baseline.js -- the noise level at each frequency: a smooth curve through the quietest
 // bins of the spectrum.
-import {BASE_SEGMENTS, BASE_PERCENTILE, BASE_POINTS, BASE_TERMS, BASE_RAISE_DB, FIT_MIN_POWER} from './constants.js';
+import {BASE_SEGMENTS, BASE_PERCENTILE, BASE_POINTS, BASE_TERMS, BASE_RAISE_DB, DB_PER_BEL, FIT_MIN_POWER, PERCENT} from './constants.js';
 
 /** The curve of BASE_TERMS terms that lies closest to the points (x[i], y[i]) by least
  * squares, at first, first + 1, ... (count values).
@@ -48,14 +48,14 @@ export function fitCurve(x, y, first, count) {
 /** the value at a percentile; values: a typed array, which is not changed */
 export function percentile(values, percent) {
   if (!values.length) return 0;
-  const rank = Math.round(values.length*percent/100);
+  const rank = Math.round(values.length*percent/PERCENT);
   return values.slice().sort()[Math.min(Math.max(rank, 1), values.length) - 1];
 }
 
 /** noise level in dB of the bins low ... high of a power spectrum; power[0] is bin 1 */
 export function noiseBaseline(power, low, high) {
   const db = new Float32Array(high - low + 1);
-  for (let i = 0; i < db.length; i++) db[i] = 10*Math.log10(power[low + i - 1]);
+  for (let i = 0; i < db.length; i++) db[i] = DB_PER_BEL*Math.log10(power[low + i - 1]);
   const length = Math.floor(db.length/BASE_SEGMENTS), x = [], y = [];
   for (let s = 0; s < BASE_SEGMENTS; s++) {
     const segment = db.subarray(s*length, (s + 1)*length), level = percentile(segment, BASE_PERCENTILE);

@@ -200,6 +200,8 @@ export const HASH12 = 12;
 export const HASH22 = 22;
 export const MAX_CALLS = 1000;             // callsigns with a 22-bit hash
 export const HASH_MULTIPLIER = 47055833459n;
+export const HASH_PRODUCT_BITS = 64;       // the hash is the upper bits of the product
+export const HASHED_MIN_LEN = 5;           // a callsign of 3 characters in < >
 export const HASH_CHARS = ' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ/';
 export const HASH_FILE_HEADER = '# express8c hashtable v1';     // the same file as the C version's
 
@@ -208,8 +210,32 @@ export const CALL_CHARS_2 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 export const CALL_CHARS_3 = '0123456789';
 export const CALL_CHARS_4 = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 export const FREE_TEXT_CHARS = ' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-./?';
+export const CALL_ALPHABETS = [CALL_CHARS_1, CALL_CHARS_2, CALL_CHARS_3, CALL_CHARS_4, CALL_CHARS_4, CALL_CHARS_4];
+export const DIGIT_BASE = 10;
+export const ALNUM_BASE = 36;              // a digit or a letter
+export const LETTER_BASE = 27;             // a letter or a space
+export const HEX_BASE = 16;
+export const HEX_BITS = 4;
+
+// words with a meaning
+export const WORD_CQ = 'CQ';
+export const WORD_CQ_SP = 'CQ ';
+export const WORD_CQ_MOD = 'CQ_';          // CQ with a modifier: "CQ DX" becomes CQ_DX
+export const WORD_DE = 'DE';
+export const WORD_QRZ = 'QRZ';
+export const WORD_RRR = 'RRR';
+export const WORD_RR73 = 'RR73';
+export const WORD_73 = '73';
+export const WORD_R = 'R';
+export const WORD_R_SP = 'R ';
+export const WORD_TU = 'TU;';
+export const WORD_TU_SP = 'TU; ';
+export const WORD_RR73_NEXT = 'RR73;';     // DXpedition: one gets RR73, the next a report
 export const UNKNOWN_CALL = '<...>';
 export const PLACEHOLDER_CALL = 'QU1RK';
+export const BAD_CQ = 'CQ <';
+export const SUFFIX_P = '/P';
+export const SUFFIX_R = '/R';
 
 // ==== 5  message fields ======================================================
 
@@ -242,8 +268,20 @@ export const TOKEN_CQ_NUM_LAST = 1002;
 export const TOKEN_CQ_ABC = 1003;          // CQ with 1 to 4 letters ...
 export const TOKEN_CQ_ABC_LAST = 532443;
 export const CALL58_BITS = 58;             // a whole callsign
+export const CALL_AREA_MIN = 2;            // place of the digit of a standard callsign: 2nd ...
+export const CALL_AREA_MAX = 3;            //   ... or 3rd character
+export const CALL_SUFFIX_MAX = 3;          // letters after it
+export const BASE_CALL_FORM = /^(?:..\d|.\d(?!\d))[A-Z]{1,3}$/;
+export const CQ_NUM_FORM = /^CQ_\d{3}$/;
+export const CQ_ABC_FORM = /^CQ_[A-Z]{1,4}$/;
+export const CQ_NUM_DIGITS = 3;
+export const CQ_ABC_LEN = 4;
 
 // grid locators
+export const GRID_FIELDS = 18;             // A to R
+export const GRID4_FORM = /^[A-R]{2}\d{2}$/;
+export const GRID4_START_FORM = /^[A-R]{2}\d{2}/;
+export const GRID6_FORM = /^[A-R]{2}\d{2}[A-X]{2}$/;
 export const GRID4_BITS = 15;
 export const GRID6_BITS = 25;
 export const MAX_GRID4 = 32400;            // 18*18*10*10; larger values are reports
@@ -252,6 +290,7 @@ export const SUBSQUARES = 24;              // A to X
 export const SUBSQUARES_OPT = 25;          //   ... or none
 
 // reports, after MAX_GRID4
+export const REPORT_FORM = /^R?[+-]\d+$/;
 export const REPORT_BLANK = 1;
 export const REPORT_RRR = 2;
 export const REPORT_RR73 = 3;
@@ -263,6 +302,21 @@ export const REPORT_WRAP = 101;
 export const REPORT_WRAP_MIN = -50;
 export const REPORT_WRAP_MAX = -31;
 
+// words of each kind of message; those with one more for R have it as the last
+export const DXP_WORDS = 5;
+export const FD_WORDS_MIN = 4;
+export const FD_WORDS_MAX = 5;
+export const WSPR_WORDS = 2;
+export const WSPR_WORDS_GRID = 3;
+export const STD_WORDS_MIN = 2;
+export const STD_WORDS_MAX = 4;
+export const RTTY_WORDS = 4;               // without TU; and R
+export const RTTY_WORDS_MAX = 6;
+export const NONSTD_WORDS_MIN = 2;
+export const NONSTD_WORDS_MAX = 3;
+export const VHF_WORDS_MIN = 4;
+export const VHF_WORDS_MAX = 5;
+
 export const DXP_REPORT_BITS = 5;          // DXpedition: (dB + 30)/2
 export const DXP_REPORT_OFFSET = 30;
 export const DXP_REPORT_MAX = 31;
@@ -271,12 +325,29 @@ export const FD_TX_PER_TYPE = 16;
 export const FD_TX_MAX = 32;
 export const FD_CLASS_BITS = 3;
 export const FD_SECTION_BITS = 7;
+export const FD_ENTRY_FORM = /^(\d{1,2})([A-H])$/;
+/** the sections of ARRL Field Day */
+export const SECTIONS = `AB AK AL AR AZ BC CO CT DE EB EMA ENY EPA EWA GA GH IA ID IL IN KS KY LA LAX NS MB MDC ME MI MN MO MS
+MT NC ND NE NFL NH NL NLI NM NNJ NNY TER NTX NV OH OK ONE ONN ONS OR ORG PAC PR QC RI SB SC SCV SD SDG SF SFL SJV SK SNJ
+STX SV TN UT VA VI VT WCF WI WMA WNY WPA WTX WV WWA WY DX PE NB`;
+/** the states and provinces of RTTY Roundup; X01 to X99 follow */
+export const STATES = `AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH
+OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB NU YT PEI DC DR FR GD GR OV ZH ZL`;
+export const RTTY_OTHER_PREFIX = 'X';
+export const RTTY_OTHER_MAX = 99;
 export const TELEMETRY_DIGITS = 18;        // hexadecimal
 export const TELEMETRY_GROUP = 6;
 export const TELEMETRY_BITS = [23, 24, 24];
+export const TELEMETRY_FORM = /^[0-9A-F]{1,18}$/;
 export const WSPR_DBM_BITS = 5;            // WSPR-type messages
 export const WSPR_DBM_MAX = 60;
 export const WSPR_DBM_SCALE = 0.3;
+export const WSPR_DBM_FORM = /^\d{1,2}$/;
+export const WSPR_CALL_FORM = /^([A-Z0-9]+)\/([A-Z0-9]+)$/;
+export const WSPR_CALL_MIN = 5;            // length of a callsign with a prefix or suffix
+export const WSPR_CALL_MAX = 10;
+export const WSPR_AFFIX_LEN = 3;           // characters of a prefix or suffix
+export const WSPR_SUFFIX_2_LEN = 2;        // a suffix of 3 characters ends with a digit, a shorter one need not
 export const WSPR_PREFIX_BITS = 16;
 export const WSPR_PREFIXES = 46656;        // 36^3; larger values are suffixes
 export const WSPR_KIND_BIT = 48;           // two bits that tell the kinds apart
@@ -284,9 +355,14 @@ export const RTTY_STATE_BASE = 8000;       // RTTY Roundup; smaller values are s
 export const RTTY_REPORT_BITS = 3;
 export const RTTY_REPORT_MAX = 7;
 export const RTTY_REPORT_BASE = 529;       // 529 to 599 are sent as 0 to 7
+export const RTTY_REPORT_STEP = 10;
+export const RTTY_REPORT_FORM = /^5[2-9]9$/;
 export const RTTY_EXCH_BITS = 13;
 export const NONSTD_ENDS = ['', ' RRR', ' RR73', ' 73'];      // nonstandard callsigns
 export const NONSTD_REPORT_BITS = 2;
+export const NONSTD_CALL_FORM = /^[A-Z0-9/]{1,11}$/;
+export const NONSTD_CQ_MIN = 5;            // length of the shortest nonstandard callsign after CQ
+export const SERIAL_DIGITS = 4;
 export const VHF_EXCH_MIN = 520001;        // EU VHF contest: a report of 52 to 59 and a serial number
 export const VHF_EXCH_MAX = 594095;
 export const VHF_EXCH_DIV = 10000;
@@ -304,10 +380,85 @@ export const BASEBAND_FT8 = 1500;
 export const BASEBAND_MULTIFT8 = 235;
 export const SPACING_DEFAULT = 55;         // Hz
 export const MULTIFT8_MAX_MESSAGES = 254;
+
+// ==== 7  command line, files and exit codes ==================================
+
+export const STD_STREAM = '-';             // standard input or output
+export const STDIN = 0;
+export const STDOUT = 1;
+export const OPT_SHORT = '-';              // before the letter of an option
+export const OPT_LONG = '--';              // before the name of an option
+export const VALUE_NUMBER = 'N';           // kinds of option value, as the help shows them
+export const VALUE_REAL = 'F';
+export const NUMBER_FORM = /^\d+$/;
+export const REAL_FORM = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
+export const TEXT_CODING = 'latin1';
+export const MS_PER_S = 1000;
+
+// decoder
+export const OPT_PNG = '--png';
+export const OPT_PNG_FILE = '--png=';
+export const OPT_REFINE_FIX = '--refine-fix';
+export const DEPTH_FORM = /^[1-3]$/;
+export const EXT_WAV_FORM = /(.)\.wav$/i;
+export const EXT_PNG = '.png';
+export const CSV_HEADER = 'filename, index, message, sync, SNR, dr, freq, nap, qual';
+export const CSV_SEPARATOR = ', ';
+export const ENV_SPECTROGRAM = 'FT8_SPECTROGRAM';
+export const ENV_SPEC_FMIN = 'FT8_SPEC_FMIN';
+export const ENV_SPEC_FMAX = 'FT8_SPEC_FMAX';
+export const ENV_SPEC_MIN = 'FT8_SPEC_MIN';
+export const ENV_SPEC_MAX = 'FT8_SPEC_MAX';
+export const ENV_SPEC_ROWPX = 'FT8_SPEC_ROWPX';
+export const ENV_SPEC_FLATTIME = 'FT8_SPEC_FLATTIME';
+export const ENV_SPEC_MARKS = 'FT8_SPEC_MARKS';
+export const ENV_SPEC_BOX = 'FT8_SPEC_BOX';
+export const ENV_SPEC_LABELS = 'FT8_SPEC_LABELS';
+export const ENV_SPEC_RULER = 'FT8_SPEC_RULER';
+export const ENV_SPEC_SYNC = 'FT8_SPEC_SYNC';
+export const ENV_SPEC_SYNCMAX = 'FT8_SPEC_SYNCMAX';
+export const ENV_SPEC_SYNCH = 'FT8_SPEC_SYNCH';
+export const ENV_SPEC_DEBUG = 'FT8_SPEC_DEBUG';
+
+// encoder
+export const CMD_FT8 = 'ft8';
+export const CMD_MULTIFT8 = 'multift8';
+export const OPT_HELP = 'help';
+export const OPT_HELP_LONG = '--help';
+export const OPT_HELP_SHORT = '-h';
+export const OPT_VERBOSE = 'verbose';
+export const OPT_SAMPLE_RATE = 'sample-rate';
+export const OPT_BASEBAND = 'baseband';
+export const OPT_SPEEDUP = 'speedup';
+export const OPT_SINGLE_CHANNEL = 'single-channel';
+export const OPT_SPACING = 'spacing';
+export const ARG_OUTPUT = 'output-file-name';
+export const ARG_SOURCE = 'source-file-name';
+export const ARG_MESSAGE = 'message';
+export const SPEEDUP_DEFAULT = 1;
+
+// WAV files
+export const WAV_RIFF = 'RIFF';
+export const WAV_WAVE = 'WAVE';
+export const WAV_FMT = 'fmt ';
+export const WAV_DATA = 'data';
+export const WAV_TAG_LEN = 4;
+export const WAV_RIFF_LEN = 12;            // RIFF, size, WAVE
+export const WAV_CHUNK_LEN = 8;            // tag, size
+export const WAV_FMT_LEN = 16;
+export const WAV_FMT_CHANNELS = 2;         // byte offsets in the fmt chunk
+export const WAV_FMT_RATE = 4;
+export const WAV_FMT_BYTE_RATE = 8;
+export const WAV_FMT_FRAME = 12;
+export const WAV_FMT_BITS = 14;
+export const WAV_HEADER_LEN = 44;
+export const WAV_PCM = 1;
+export const WAV_MONO = 1;
+export const SAMPLE_BITS = 16;
+export const SAMPLE_BYTES = 2;
 export const SAMPLE_MAX = 32767;
 
-// ==== 7  exit codes of the programs ==========================================
-
+// exit codes
 export const EXIT_OK = 0;
 export const EXIT_BAD_INPUT = 1;           // decoder: the WAV; encoder: an option
 export const EXIT_USAGE = 2;
@@ -319,11 +470,21 @@ export const MAX_RESULTS = 128;            // messages printed by the decoder
 
 // ==== 8  spectrogram =========================================================
 
+// default settings
+export const LOW_FREQUENCY = 0;            // Hz
+export const HIGH_FREQUENCY = 4000;
+export const DARKEST_DB = -8;              // relative to the noise
+export const BRIGHTEST_DB = 24;
+export const ROW_PIXELS = 2;
+export const SYNC_MAXIMUM = 6;
+export const SYNC_HEIGHT = 90;
+
 // noise reference
 export const P10_TO_MEAN = 1/0.105361;     // 10th percentile of noise power to its mean
 export const MEDIAN_DB = 1.6;              // median of noise, dB below the mean
 export const SILENT_ROW = 1e-6;            // a row is silent below this share of the median
 export const MIN_ROWS = 8;
+export const MIN_FFTS = 4;                 // recordings shorter than this are drawn whole
 export const NOISE_QUANTILE = 10;          // 1/10
 export const TINY_POWER = 1e-20;
 
@@ -338,6 +499,7 @@ export const RULER_TEXT_Y = 8;
 export const LABEL_STEP = 20;
 export const LABEL_GAP = 4;
 export const LABEL_CHARS = 39;
+export const LABEL_EDGE = 3;               // a label is this much narrower than the picture
 export const SYNC_DIM = 3;                 // the background of the sync curve is 1/3 as bright
 export const SYNC_DASH = 3;
 export const SYNC_MIN_HEIGHT = 8;
@@ -356,3 +518,89 @@ export const COL_TEXT_BACK = 252;
 export const COL_BOX = 253;
 export const COL_SYNC = 254;
 export const COL_THRESHOLD = 255;
+export const RGB = 3;
+/** from navy over blue, grey and yellow to red: position, red, green, blue */
+export const GRADIENT = [[0, 0, 0, 36], [0.18, 8, 16, 150], [0.38, 22, 36, 210], [0.55, 70, 110, 205], [0.66, 170, 185, 190],
+  [0.76, 236, 232, 120], [0.86, 255, 224, 40], [0.94, 255, 150, 10], [1, 214, 26, 20]];
+export const RGB_RULER = [0, 0, 0];
+export const RGB_TICK = [190, 190, 190];
+export const RGB_TEXT = [255, 255, 255];
+export const RGB_TEXT_BACK = [12, 12, 28];
+export const RGB_BOX = [255, 0, 255];
+export const RGB_SYNC = [255, 255, 255];
+export const RGB_THRESHOLD = [140, 140, 150];
+
+// PNG files
+export const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
+export const PNG_IHDR = 'IHDR';
+export const PNG_PLTE = 'PLTE';
+export const PNG_IDAT = 'IDAT';
+export const PNG_IEND = 'IEND';
+export const PNG_CHUNK_LEN = 8;            // length, tag
+export const PNG_TAG_AT = 4;
+export const PNG_CRC_LEN = 4;
+export const PNG_IHDR_LEN = 13;
+export const PNG_IHDR_HEIGHT = 4;          // byte offsets in it, after the width at 0
+export const PNG_IHDR_DEPTH = 8;
+export const PNG_IHDR_COLOR = 9;           // the rest is 0: deflate, no filter, not interlaced
+export const PNG_BIT_DEPTH = 8;
+export const PNG_COLOR_PALETTE = 3;
+export const PNG_NO_FILTER = 0;
+export const CRC32_POLY = 0xedb88320;
+export const BYTE_BITS = 8;
+export const BYTE_VALUES = 256;
+export const BYTE_MASK = 0xff;
+
+// ==== 9  implementation ======================================================
+
+export const SYNC_PAD = 56;                // empty places before the spectra of a bin in the sync search: a signal can start earlier ...
+export const SYNC_PAD_END = 20;            //   ... or run past the end
+export const CODE_WORD_BITS = 32;          // a codeword is a row of 32-bit words
+export const CODE_WORD_SHIFT = 5;          // bit i is in word i >> CODE_WORD_SHIFT ...
+export const CODE_WORD_MASK = 31;          //   ... at i & CODE_WORD_MASK
+// counting the set bits of a word: alternate bits, pairs, nibbles and bytes
+export const BITS_ALTERNATE = 0x55555555;
+export const BITS_PAIRS = 0x33333333;
+export const BITS_NIBBLES = 0x0f0f0f0f;
+export const BITS_BYTES = 0x01010101;
+
+// ==== 10  mathematics ========================================================
+
+export const DB_PER_BEL = 10;              // dB = 10 log10(ratio)
+export const PERCENT = 100;
+
+// tanh x = x (P1 + P3 x^2 + ... + P13 x^12)/(Q0 + Q2 x^2 + Q4 x^4 + Q6 x^6) for |x| <= TANH_LIMIT;
+// beyond it tanh is 1 to float accuracy
+export const TANH_LIMIT = 7.90531110763549805;
+export const TANH_P1 = 4.89352455891786e-03;
+export const TANH_P3 = 6.37261928875436e-04;
+export const TANH_P5 = 1.48572235717979e-05;
+export const TANH_P7 = 5.12229709037114e-08;
+export const TANH_P9 = -8.60467152213735e-11;
+export const TANH_P11 = 2.00018790482477e-13;
+export const TANH_P13 = -2.76076847742355e-16;
+export const TANH_Q0 = 4.89352518554385e-03;
+export const TANH_Q2 = 2.26843463243900e-03;
+export const TANH_Q4 = 1.18534705686654e-04;
+export const TANH_Q6 = 1.19825839466702e-06;
+
+// atanh in straight pieces, as in WSJT-X: (x - offset)/slope between the limits, and ATANH_MAX above
+// the last one
+export const ATANH_LIMIT_1 = 0.664;
+export const ATANH_LIMIT_2 = 0.9217;
+export const ATANH_LIMIT_3 = 0.9951;
+export const ATANH_LIMIT_4 = 0.9998;
+export const ATANH_OFFSET_2 = 0.4064;      // the first piece starts at 0
+export const ATANH_OFFSET_3 = 0.8378;
+export const ATANH_OFFSET_4 = 0.9914;
+export const ATANH_SLOPE_1 = 0.83;
+export const ATANH_SLOPE_2 = 0.322;
+export const ATANH_SLOPE_3 = 0.0524;
+export const ATANH_SLOPE_4 = 0.0012;
+export const ATANH_MAX = 7;
+
+// the error function: a power series below ERF_SERIES_END, a continued fraction above it
+export const ERF_SERIES_END = 2.5;
+export const ERF_PRECISION = 1e-17;        // of the last term
+export const ERF_FRACTIONS = 60;
+export const BESSEL_PRECISION = 1e-12;     // of the last term

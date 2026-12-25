@@ -206,6 +206,8 @@ var library = (function (exports) {
   const HASH22 = 22;
   const MAX_CALLS = 1000;             // callsigns with a 22-bit hash
   const HASH_MULTIPLIER = 47055833459n;
+  const HASH_PRODUCT_BITS = 64;       // the hash is the upper bits of the product
+  const HASHED_MIN_LEN = 5;           // a callsign of 3 characters in < >
   const HASH_CHARS = ' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ/';
   const HASH_FILE_HEADER = '# express8c hashtable v1';     // the same file as the C version's
 
@@ -214,8 +216,32 @@ var library = (function (exports) {
   const CALL_CHARS_3 = '0123456789';
   const CALL_CHARS_4 = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ';
   const FREE_TEXT_CHARS = ' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-./?';
+  const CALL_ALPHABETS = [CALL_CHARS_1, CALL_CHARS_2, CALL_CHARS_3, CALL_CHARS_4, CALL_CHARS_4, CALL_CHARS_4];
+  const DIGIT_BASE = 10;
+  const ALNUM_BASE = 36;              // a digit or a letter
+  const LETTER_BASE = 27;             // a letter or a space
+  const HEX_BASE = 16;
+  const HEX_BITS = 4;
+
+  // words with a meaning
+  const WORD_CQ = 'CQ';
+  const WORD_CQ_SP = 'CQ ';
+  const WORD_CQ_MOD = 'CQ_';          // CQ with a modifier: "CQ DX" becomes CQ_DX
+  const WORD_DE = 'DE';
+  const WORD_QRZ = 'QRZ';
+  const WORD_RRR = 'RRR';
+  const WORD_RR73 = 'RR73';
+  const WORD_73 = '73';
+  const WORD_R = 'R';
+  const WORD_R_SP = 'R ';
+  const WORD_TU = 'TU;';
+  const WORD_TU_SP = 'TU; ';
+  const WORD_RR73_NEXT = 'RR73;';     // DXpedition: one gets RR73, the next a report
   const UNKNOWN_CALL = '<...>';
   const PLACEHOLDER_CALL = 'QU1RK';
+  const BAD_CQ = 'CQ <';
+  const SUFFIX_P = '/P';
+  const SUFFIX_R = '/R';
 
   // ==== 5  message fields ======================================================
 
@@ -248,8 +274,20 @@ var library = (function (exports) {
   const TOKEN_CQ_ABC = 1003;          // CQ with 1 to 4 letters ...
   const TOKEN_CQ_ABC_LAST = 532443;
   const CALL58_BITS = 58;             // a whole callsign
+  const CALL_AREA_MIN = 2;            // place of the digit of a standard callsign: 2nd ...
+  const CALL_AREA_MAX = 3;            //   ... or 3rd character
+  const CALL_SUFFIX_MAX = 3;          // letters after it
+  const BASE_CALL_FORM = /^(?:..\d|.\d(?!\d))[A-Z]{1,3}$/;
+  const CQ_NUM_FORM = /^CQ_\d{3}$/;
+  const CQ_ABC_FORM = /^CQ_[A-Z]{1,4}$/;
+  const CQ_NUM_DIGITS = 3;
+  const CQ_ABC_LEN = 4;
 
   // grid locators
+  const GRID_FIELDS = 18;             // A to R
+  const GRID4_FORM = /^[A-R]{2}\d{2}$/;
+  const GRID4_START_FORM = /^[A-R]{2}\d{2}/;
+  const GRID6_FORM = /^[A-R]{2}\d{2}[A-X]{2}$/;
   const GRID4_BITS = 15;
   const GRID6_BITS = 25;
   const MAX_GRID4 = 32400;            // 18*18*10*10; larger values are reports
@@ -258,6 +296,7 @@ var library = (function (exports) {
   const SUBSQUARES_OPT = 25;          //   ... or none
 
   // reports, after MAX_GRID4
+  const REPORT_FORM = /^R?[+-]\d+$/;
   const REPORT_BLANK = 1;
   const REPORT_RRR = 2;
   const REPORT_RR73 = 3;
@@ -269,6 +308,21 @@ var library = (function (exports) {
   const REPORT_WRAP_MIN = -50;
   const REPORT_WRAP_MAX = -31;
 
+  // words of each kind of message; those with one more for R have it as the last
+  const DXP_WORDS = 5;
+  const FD_WORDS_MIN = 4;
+  const FD_WORDS_MAX = 5;
+  const WSPR_WORDS = 2;
+  const WSPR_WORDS_GRID = 3;
+  const STD_WORDS_MIN = 2;
+  const STD_WORDS_MAX = 4;
+  const RTTY_WORDS = 4;               // without TU; and R
+  const RTTY_WORDS_MAX = 6;
+  const NONSTD_WORDS_MIN = 2;
+  const NONSTD_WORDS_MAX = 3;
+  const VHF_WORDS_MIN = 4;
+  const VHF_WORDS_MAX = 5;
+
   const DXP_REPORT_BITS = 5;          // DXpedition: (dB + 30)/2
   const DXP_REPORT_OFFSET = 30;
   const DXP_REPORT_MAX = 31;
@@ -277,12 +331,29 @@ var library = (function (exports) {
   const FD_TX_MAX = 32;
   const FD_CLASS_BITS = 3;
   const FD_SECTION_BITS = 7;
+  const FD_ENTRY_FORM = /^(\d{1,2})([A-H])$/;
+  /** the sections of ARRL Field Day */
+  const SECTIONS$1 = `AB AK AL AR AZ BC CO CT DE EB EMA ENY EPA EWA GA GH IA ID IL IN KS KY LA LAX NS MB MDC ME MI MN MO MS
+MT NC ND NE NFL NH NL NLI NM NNJ NNY TER NTX NV OH OK ONE ONN ONS OR ORG PAC PR QC RI SB SC SCV SD SDG SF SFL SJV SK SNJ
+STX SV TN UT VA VI VT WCF WI WMA WNY WPA WTX WV WWA WY DX PE NB`;
+  /** the states and provinces of RTTY Roundup; X01 to X99 follow */
+  const STATES$1 = `AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH
+OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB NU YT PEI DC DR FR GD GR OV ZH ZL`;
+  const RTTY_OTHER_PREFIX = 'X';
+  const RTTY_OTHER_MAX = 99;
   const TELEMETRY_DIGITS = 18;        // hexadecimal
   const TELEMETRY_GROUP = 6;
   const TELEMETRY_BITS = [23, 24, 24];
+  const TELEMETRY_FORM = /^[0-9A-F]{1,18}$/;
   const WSPR_DBM_BITS = 5;            // WSPR-type messages
   const WSPR_DBM_MAX = 60;
   const WSPR_DBM_SCALE = 0.3;
+  const WSPR_DBM_FORM = /^\d{1,2}$/;
+  const WSPR_CALL_FORM = /^([A-Z0-9]+)\/([A-Z0-9]+)$/;
+  const WSPR_CALL_MIN = 5;            // length of a callsign with a prefix or suffix
+  const WSPR_CALL_MAX = 10;
+  const WSPR_AFFIX_LEN = 3;           // characters of a prefix or suffix
+  const WSPR_SUFFIX_2_LEN = 2;        // a suffix of 3 characters ends with a digit, a shorter one need not
   const WSPR_PREFIX_BITS = 16;
   const WSPR_PREFIXES = 46656;        // 36^3; larger values are suffixes
   const WSPR_KIND_BIT = 48;           // two bits that tell the kinds apart
@@ -290,9 +361,14 @@ var library = (function (exports) {
   const RTTY_REPORT_BITS = 3;
   const RTTY_REPORT_MAX = 7;
   const RTTY_REPORT_BASE = 529;       // 529 to 599 are sent as 0 to 7
+  const RTTY_REPORT_STEP = 10;
+  const RTTY_REPORT_FORM = /^5[2-9]9$/;
   const RTTY_EXCH_BITS = 13;
   const NONSTD_ENDS = ['', ' RRR', ' RR73', ' 73'];      // nonstandard callsigns
   const NONSTD_REPORT_BITS = 2;
+  const NONSTD_CALL_FORM = /^[A-Z0-9/]{1,11}$/;
+  const NONSTD_CQ_MIN = 5;            // length of the shortest nonstandard callsign after CQ
+  const SERIAL_DIGITS = 4;
   const VHF_EXCH_MIN = 520001;        // EU VHF contest: a report of 52 to 59 and a serial number
   const VHF_EXCH_MAX = 594095;
   const VHF_EXCH_DIV = 10000;
@@ -305,15 +381,45 @@ var library = (function (exports) {
 
   const RATE_LOW = SAMPLE_RATE;
   const BASEBAND_FT8 = 1500;
+
+  // WAV files
+  const WAV_RIFF = 'RIFF';
+  const WAV_WAVE = 'WAVE';
+  const WAV_FMT = 'fmt ';
+  const WAV_DATA = 'data';
+  const WAV_TAG_LEN = 4;
+  const WAV_RIFF_LEN = 12;            // RIFF, size, WAVE
+  const WAV_CHUNK_LEN = 8;            // tag, size
+  const WAV_FMT_LEN = 16;
+  const WAV_FMT_CHANNELS = 2;         // byte offsets in the fmt chunk
+  const WAV_FMT_RATE = 4;
+  const WAV_FMT_BYTE_RATE = 8;
+  const WAV_FMT_FRAME = 12;
+  const WAV_FMT_BITS = 14;
+  const WAV_HEADER_LEN = 44;
+  const WAV_PCM = 1;
+  const WAV_MONO = 1;
+  const SAMPLE_BITS = 16;
+  const SAMPLE_BYTES = 2;
   const SAMPLE_MAX = 32767;
 
   // ==== 8  spectrogram =========================================================
+
+  // default settings
+  const LOW_FREQUENCY = 0;            // Hz
+  const HIGH_FREQUENCY = 4000;
+  const DARKEST_DB = -8;              // relative to the noise
+  const BRIGHTEST_DB = 24;
+  const ROW_PIXELS = 2;
+  const SYNC_MAXIMUM = 6;
+  const SYNC_HEIGHT = 90;
 
   // noise reference
   const P10_TO_MEAN = 1/0.105361;     // 10th percentile of noise power to its mean
   const MEDIAN_DB = 1.6;              // median of noise, dB below the mean
   const SILENT_ROW = 1e-6;            // a row is silent below this share of the median
   const MIN_ROWS = 8;
+  const MIN_FFTS = 4;                 // recordings shorter than this are drawn whole
   const NOISE_QUANTILE = 10;          // 1/10
   const TINY_POWER = 1e-20;
 
@@ -328,6 +434,7 @@ var library = (function (exports) {
   const LABEL_STEP = 20;
   const LABEL_GAP = 4;
   const LABEL_CHARS = 39;
+  const LABEL_EDGE = 3;               // a label is this much narrower than the picture
   const SYNC_DIM = 3;                 // the background of the sync curve is 1/3 as bright
   const SYNC_DASH = 3;
   const SYNC_MIN_HEIGHT = 8;
@@ -346,9 +453,76 @@ var library = (function (exports) {
   const COL_BOX = 253;
   const COL_SYNC = 254;
   const COL_THRESHOLD = 255;
+  const RGB = 3;
+  /** from navy over blue, grey and yellow to red: position, red, green, blue */
+  const GRADIENT = [[0, 0, 0, 36], [0.18, 8, 16, 150], [0.38, 22, 36, 210], [0.55, 70, 110, 205], [0.66, 170, 185, 190],
+    [0.76, 236, 232, 120], [0.86, 255, 224, 40], [0.94, 255, 150, 10], [1, 214, 26, 20]];
+  const RGB_RULER = [0, 0, 0];
+  const RGB_TICK = [190, 190, 190];
+  const RGB_TEXT = [255, 255, 255];
+  const RGB_TEXT_BACK = [12, 12, 28];
+  const RGB_BOX = [255, 0, 255];
+  const RGB_SYNC = [255, 255, 255];
+  const RGB_THRESHOLD = [140, 140, 150];
+  const BYTE_BITS = 8;
+
+  // ==== 9  implementation ======================================================
+
+  const SYNC_PAD = 56;                // empty places before the spectra of a bin in the sync search: a signal can start earlier ...
+  const SYNC_PAD_END = 20;            //   ... or run past the end
+  const CODE_WORD_BITS = 32;          // a codeword is a row of 32-bit words
+  const CODE_WORD_SHIFT = 5;          // bit i is in word i >> CODE_WORD_SHIFT ...
+  const CODE_WORD_MASK = 31;          //   ... at i & CODE_WORD_MASK
+  // counting the set bits of a word: alternate bits, pairs, nibbles and bytes
+  const BITS_ALTERNATE = 0x55555555;
+  const BITS_PAIRS = 0x33333333;
+  const BITS_NIBBLES = 0x0f0f0f0f;
+  const BITS_BYTES = 0x01010101;
+
+  // ==== 10  mathematics ========================================================
+
+  const DB_PER_BEL = 10;              // dB = 10 log10(ratio)
+  const PERCENT = 100;
+
+  // tanh x = x (P1 + P3 x^2 + ... + P13 x^12)/(Q0 + Q2 x^2 + Q4 x^4 + Q6 x^6) for |x| <= TANH_LIMIT;
+  // beyond it tanh is 1 to float accuracy
+  const TANH_LIMIT = 7.90531110763549805;
+  const TANH_P1 = 4.89352455891786e-03;
+  const TANH_P3 = 6.37261928875436e-04;
+  const TANH_P5 = 1.48572235717979e-05;
+  const TANH_P7 = 5.12229709037114e-08;
+  const TANH_P9 = -860467152213735e-25;
+  const TANH_P11 = 2.00018790482477e-13;
+  const TANH_P13 = -276076847742355e-30;
+  const TANH_Q0 = 4.89352518554385e-03;
+  const TANH_Q2 = 2.26843463243900e-03;
+  const TANH_Q4 = 1.18534705686654e-04;
+  const TANH_Q6 = 1.19825839466702e-06;
+
+  // atanh in straight pieces, as in WSJT-X: (x - offset)/slope between the limits, and ATANH_MAX above
+  // the last one
+  const ATANH_LIMIT_1 = 0.664;
+  const ATANH_LIMIT_2 = 0.9217;
+  const ATANH_LIMIT_3 = 0.9951;
+  const ATANH_LIMIT_4 = 0.9998;
+  const ATANH_OFFSET_2 = 0.4064;      // the first piece starts at 0
+  const ATANH_OFFSET_3 = 0.8378;
+  const ATANH_OFFSET_4 = 0.9914;
+  const ATANH_SLOPE_1 = 0.83;
+  const ATANH_SLOPE_2 = 0.322;
+  const ATANH_SLOPE_3 = 0.0524;
+  const ATANH_SLOPE_4 = 0.0012;
+  const ATANH_MAX = 7;
+
+  // the error function: a power series below ERF_SERIES_END, a continued fraction above it
+  const ERF_SERIES_END = 2.5;
+  const ERF_PRECISION = 1e-17;        // of the last term
+  const ERF_FRACTIONS = 60;
+  const BESSEL_PRECISION = 1e-12;     // of the last term
 
   var C = /*#__PURE__*/Object.freeze({
     __proto__: null,
+    ALNUM_BASE: ALNUM_BASE,
     AP_73: AP_73,
     AP_BOTH_CALLS: AP_BOTH_CALLS,
     AP_CALL_BITS: AP_CALL_BITS,
@@ -360,6 +534,19 @@ var library = (function (exports) {
     AP_RRR: AP_RRR,
     AP_TYPES: AP_TYPES,
     AP_WIDTH: AP_WIDTH,
+    ATANH_LIMIT_1: ATANH_LIMIT_1,
+    ATANH_LIMIT_2: ATANH_LIMIT_2,
+    ATANH_LIMIT_3: ATANH_LIMIT_3,
+    ATANH_LIMIT_4: ATANH_LIMIT_4,
+    ATANH_MAX: ATANH_MAX,
+    ATANH_OFFSET_2: ATANH_OFFSET_2,
+    ATANH_OFFSET_3: ATANH_OFFSET_3,
+    ATANH_OFFSET_4: ATANH_OFFSET_4,
+    ATANH_SLOPE_1: ATANH_SLOPE_1,
+    ATANH_SLOPE_2: ATANH_SLOPE_2,
+    ATANH_SLOPE_3: ATANH_SLOPE_3,
+    ATANH_SLOPE_4: ATANH_SLOPE_4,
+    BAD_CQ: BAD_CQ,
     BAND_ABOVE: BAND_ABOVE,
     BAND_ALIGN: BAND_ALIGN,
     BAND_BELOW: BAND_BELOW,
@@ -375,6 +562,7 @@ var library = (function (exports) {
     BAND_MAX_BIN: BAND_MAX_BIN,
     BAND_MIN_WIDTH: BAND_MIN_WIDTH,
     BASEBAND_FT8: BASEBAND_FT8,
+    BASE_CALL_FORM: BASE_CALL_FORM,
     BASE_CALL_LEN: BASE_CALL_LEN,
     BASE_PERCENTILE: BASE_PERCENTILE,
     BASE_POINTS: BASE_POINTS,
@@ -384,19 +572,33 @@ var library = (function (exports) {
     BASE_SPECTRA: BASE_SPECTRA,
     BASE_TERMS: BASE_TERMS,
     BAUD: BAUD,
+    BESSEL_PRECISION: BESSEL_PRECISION,
+    BITS_ALTERNATE: BITS_ALTERNATE,
+    BITS_BYTES: BITS_BYTES,
+    BITS_NIBBLES: BITS_NIBBLES,
+    BITS_PAIRS: BITS_PAIRS,
     BIT_CHECKS: BIT_CHECKS,
     BP_MAX_ITER: BP_MAX_ITER,
     BP_MIN_CHECKS: BP_MIN_CHECKS,
     BP_MIN_ITER: BP_MIN_ITER,
     BP_STALL: BP_STALL,
+    BRIGHTEST_DB: BRIGHTEST_DB,
+    BYTE_BITS: BYTE_BITS,
     CALL58_BITS: CALL58_BITS,
+    CALL_ALPHABETS: CALL_ALPHABETS,
+    CALL_AREA_MAX: CALL_AREA_MAX,
+    CALL_AREA_MIN: CALL_AREA_MIN,
     CALL_BITS: CALL_BITS,
     CALL_CHARS_1: CALL_CHARS_1,
     CALL_CHARS_2: CALL_CHARS_2,
     CALL_CHARS_3: CALL_CHARS_3,
     CALL_CHARS_4: CALL_CHARS_4,
     CALL_LEN: CALL_LEN,
+    CALL_SUFFIX_MAX: CALL_SUFFIX_MAX,
     CHECK_BITS: CHECK_BITS,
+    CODE_WORD_BITS: CODE_WORD_BITS,
+    CODE_WORD_MASK: CODE_WORD_MASK,
+    CODE_WORD_SHIFT: CODE_WORD_SHIFT,
     COL_BOX: COL_BOX,
     COL_RULER: COL_RULER,
     COL_SYNC: COL_SYNC,
@@ -408,13 +610,20 @@ var library = (function (exports) {
     COSTAS_ARRAYS: COSTAS_ARRAYS$1,
     COSTAS_LEN: COSTAS_LEN$1,
     COSTAS_STEP: COSTAS_STEP$1,
+    CQ_ABC_FORM: CQ_ABC_FORM,
+    CQ_ABC_LEN: CQ_ABC_LEN,
+    CQ_NUM_DIGITS: CQ_NUM_DIGITS,
+    CQ_NUM_FORM: CQ_NUM_FORM,
     CRC_BITS: CRC_BITS,
     CRC_INPUT_BITS: CRC_INPUT_BITS,
     CRC_POLYNOMIAL: CRC_POLYNOMIAL,
+    DARKEST_DB: DARKEST_DB,
     DATA_SYMBOLS: DATA_SYMBOLS$1,
+    DB_PER_BEL: DB_PER_BEL,
     DEPTH_DEEP: DEPTH_DEEP,
     DEPTH_FAST: DEPTH_FAST,
     DEPTH_NORMAL: DEPTH_NORMAL,
+    DIGIT_BASE: DIGIT_BASE,
     DOWN: DOWN,
     DOWN_FFT: DOWN_FFT$1,
     DOWN_RATE: DOWN_RATE,
@@ -425,12 +634,19 @@ var library = (function (exports) {
     DXP_REPORT_BITS: DXP_REPORT_BITS,
     DXP_REPORT_MAX: DXP_REPORT_MAX,
     DXP_REPORT_OFFSET: DXP_REPORT_OFFSET,
+    DXP_WORDS: DXP_WORDS,
     EARLY_MAX_DT: EARLY_MAX_DT,
+    ERF_FRACTIONS: ERF_FRACTIONS,
+    ERF_PRECISION: ERF_PRECISION,
+    ERF_SERIES_END: ERF_SERIES_END,
     FD_CLASS_BITS: FD_CLASS_BITS,
+    FD_ENTRY_FORM: FD_ENTRY_FORM,
     FD_SECTION_BITS: FD_SECTION_BITS,
     FD_TX_BITS: FD_TX_BITS,
     FD_TX_MAX: FD_TX_MAX,
     FD_TX_PER_TYPE: FD_TX_PER_TYPE,
+    FD_WORDS_MAX: FD_WORDS_MAX,
+    FD_WORDS_MIN: FD_WORDS_MIN,
     FILTER_BLOCKS: FILTER_BLOCKS,
     FILTER_LEN: FILTER_LEN,
     FIT_MIN_POWER: FIT_MIN_POWER,
@@ -442,17 +658,27 @@ var library = (function (exports) {
     GFSK_BT: GFSK_BT,
     GLYPH_ADVANCE: GLYPH_ADVANCE,
     GLYPH_HEIGHT: GLYPH_HEIGHT,
+    GRADIENT: GRADIENT,
     GRADIENT_SIZE: GRADIENT_SIZE,
     GRAY_MAP: GRAY_MAP,
     GRID4_BITS: GRID4_BITS,
+    GRID4_FORM: GRID4_FORM,
+    GRID4_START_FORM: GRID4_START_FORM,
     GRID6_BITS: GRID6_BITS,
+    GRID6_FORM: GRID6_FORM,
+    GRID_FIELDS: GRID_FIELDS,
     HASH10: HASH10,
     HASH12: HASH12,
     HASH22: HASH22,
+    HASHED_MIN_LEN: HASHED_MIN_LEN,
     HASHES: HASHES,
     HASH_CHARS: HASH_CHARS,
     HASH_FILE_HEADER: HASH_FILE_HEADER,
     HASH_MULTIPLIER: HASH_MULTIPLIER,
+    HASH_PRODUCT_BITS: HASH_PRODUCT_BITS,
+    HEX_BASE: HEX_BASE,
+    HEX_BITS: HEX_BITS,
+    HIGH_FREQUENCY: HIGH_FREQUENCY,
     I3_BIT: I3_BIT,
     I3_EU_VHF: I3_EU_VHF,
     I3_N3: I3_N3,
@@ -461,14 +687,17 @@ var library = (function (exports) {
     I3_STANDARD: I3_STANDARD,
     I3_STANDARD_P: I3_STANDARD_P,
     LABEL_CHARS: LABEL_CHARS,
+    LABEL_EDGE: LABEL_EDGE,
     LABEL_GAP: LABEL_GAP,
     LABEL_STEP: LABEL_STEP,
     LDPC_K: LDPC_K,
     LDPC_M: LDPC_M,
     LDPC_N: LDPC_N$1,
+    LETTER_BASE: LETTER_BASE,
     LLR_LIMIT: LLR_LIMIT,
     LLR_SCALE: LLR_SCALE,
     LLR_SETS: LLR_SETS,
+    LOW_FREQUENCY: LOW_FREQUENCY,
     MAX_CALLS: MAX_CALLS,
     MAX_CANDIDATES: MAX_CANDIDATES,
     MAX_DECODES: MAX_DECODES,
@@ -480,6 +709,7 @@ var library = (function (exports) {
     MEDIAN_DB: MEDIAN_DB,
     MIDDLE_SAMPLES: MIDDLE_SAMPLES,
     MIN_CALL_LEN: MIN_CALL_LEN,
+    MIN_FFTS: MIN_FFTS,
     MIN_ROWS: MIN_ROWS,
     MSG_BITS: MSG_BITS,
     MSG_LEN: MSG_LEN,
@@ -492,8 +722,12 @@ var library = (function (exports) {
     N3_WSPR: N3_WSPR,
     NOISE_QUANTILE: NOISE_QUANTILE,
     NOMINAL_START: NOMINAL_START,
+    NONSTD_CALL_FORM: NONSTD_CALL_FORM,
+    NONSTD_CQ_MIN: NONSTD_CQ_MIN,
     NONSTD_ENDS: NONSTD_ENDS,
     NONSTD_REPORT_BITS: NONSTD_REPORT_BITS,
+    NONSTD_WORDS_MAX: NONSTD_WORDS_MAX,
+    NONSTD_WORDS_MIN: NONSTD_WORDS_MIN,
     NUTTALL: NUTTALL,
     OSD_HASH_BITS: OSD_HASH_BITS,
     OSD_MAX_ERRORS: OSD_MAX_ERRORS,
@@ -504,6 +738,7 @@ var library = (function (exports) {
     PALETTE_SIZE: PALETTE_SIZE,
     PASSES_FAST: PASSES_FAST,
     PASSES_FULL: PASSES_FULL,
+    PERCENT: PERCENT,
     PHASE_BLOCK: PHASE_BLOCK,
     PLACEHOLDER_CALL: PLACEHOLDER_CALL,
     PULSE_FLAT: PULSE_FLAT,
@@ -516,6 +751,7 @@ var library = (function (exports) {
     REPORT_73: REPORT_73,
     REPORT_BLANK: REPORT_BLANK,
     REPORT_FIRST: REPORT_FIRST,
+    REPORT_FORM: REPORT_FORM,
     REPORT_MAX: REPORT_MAX,
     REPORT_OFFSET: REPORT_OFFSET,
     REPORT_RR73: REPORT_RR73,
@@ -526,17 +762,36 @@ var library = (function (exports) {
     RESAMPLE_BETA: RESAMPLE_BETA,
     RESAMPLE_CROSSINGS: RESAMPLE_CROSSINGS,
     REUSE_CHANGE: REUSE_CHANGE,
+    RGB: RGB,
+    RGB_BOX: RGB_BOX,
+    RGB_RULER: RGB_RULER,
+    RGB_SYNC: RGB_SYNC,
+    RGB_TEXT: RGB_TEXT,
+    RGB_TEXT_BACK: RGB_TEXT_BACK,
+    RGB_THRESHOLD: RGB_THRESHOLD,
+    RGB_TICK: RGB_TICK,
+    ROW_PIXELS: ROW_PIXELS,
     ROW_PIXELS_MAX: ROW_PIXELS_MAX,
     RTTY_EXCH_BITS: RTTY_EXCH_BITS,
+    RTTY_OTHER_MAX: RTTY_OTHER_MAX,
+    RTTY_OTHER_PREFIX: RTTY_OTHER_PREFIX,
     RTTY_REPORT_BASE: RTTY_REPORT_BASE,
     RTTY_REPORT_BITS: RTTY_REPORT_BITS,
+    RTTY_REPORT_FORM: RTTY_REPORT_FORM,
     RTTY_REPORT_MAX: RTTY_REPORT_MAX,
+    RTTY_REPORT_STEP: RTTY_REPORT_STEP,
     RTTY_STATE_BASE: RTTY_STATE_BASE,
+    RTTY_WORDS: RTTY_WORDS,
+    RTTY_WORDS_MAX: RTTY_WORDS_MAX,
     RULER_END: RULER_END,
     RULER_HEIGHT: RULER_HEIGHT,
     RULER_TEXT_Y: RULER_TEXT_Y,
+    SAMPLE_BITS: SAMPLE_BITS,
+    SAMPLE_BYTES: SAMPLE_BYTES,
     SAMPLE_MAX: SAMPLE_MAX,
     SAMPLE_RATE: SAMPLE_RATE,
+    SECTIONS: SECTIONS$1,
+    SERIAL_DIGITS: SERIAL_DIGITS,
     SIGNAL_SAMPLES: SIGNAL_SAMPLES,
     SILENT_ROW: SILENT_ROW,
     SLOT_SAMPLES: SLOT_SAMPLES,
@@ -550,10 +805,15 @@ var library = (function (exports) {
     SPEC_FFT: SPEC_FFT$1,
     SPEC_SCALE: SPEC_SCALE,
     SPEC_STEP: SPEC_STEP$1,
+    STATES: STATES$1,
+    STD_WORDS_MAX: STD_WORDS_MAX,
+    STD_WORDS_MIN: STD_WORDS_MIN,
     SUBSQUARES: SUBSQUARES,
     SUBSQUARES_OPT: SUBSQUARES_OPT,
     SUB_BLOCK: SUB_BLOCK,
     SUB_BLOCKS: SUB_BLOCKS,
+    SUFFIX_P: SUFFIX_P,
+    SUFFIX_R: SUFFIX_R,
     SYMBOLS: SYMBOLS$1,
     SYMBOL_BITS: SYMBOL_BITS$1,
     SYMBOL_SAMPLES: SYMBOL_SAMPLES,
@@ -563,18 +823,35 @@ var library = (function (exports) {
     SYNCMIN_NORMAL: SYNCMIN_NORMAL,
     SYNC_DASH: SYNC_DASH,
     SYNC_DIM: SYNC_DIM,
+    SYNC_HEIGHT: SYNC_HEIGHT,
     SYNC_LAG_MAX: SYNC_LAG_MAX,
     SYNC_LAG_NEAR: SYNC_LAG_NEAR,
     SYNC_LAG_START: SYNC_LAG_START,
+    SYNC_MAXIMUM: SYNC_MAXIMUM,
     SYNC_MIN_HEIGHT: SYNC_MIN_HEIGHT,
     SYNC_MIN_SCALE: SYNC_MIN_SCALE,
+    SYNC_PAD: SYNC_PAD,
+    SYNC_PAD_END: SYNC_PAD_END,
     SYNC_PERCENTILE: SYNC_PERCENTILE,
     SYNC_REJECT: SYNC_REJECT,
     SYNC_SPECTRA: SYNC_SPECTRA,
     SYNC_WEAK: SYNC_WEAK,
+    TANH_LIMIT: TANH_LIMIT,
+    TANH_P1: TANH_P1,
+    TANH_P11: TANH_P11,
+    TANH_P13: TANH_P13,
+    TANH_P3: TANH_P3,
+    TANH_P5: TANH_P5,
+    TANH_P7: TANH_P7,
+    TANH_P9: TANH_P9,
+    TANH_Q0: TANH_Q0,
+    TANH_Q2: TANH_Q2,
+    TANH_Q4: TANH_Q4,
+    TANH_Q6: TANH_Q6,
     TAPER_BINS: TAPER_BINS$1,
     TELEMETRY_BITS: TELEMETRY_BITS,
     TELEMETRY_DIGITS: TELEMETRY_DIGITS,
+    TELEMETRY_FORM: TELEMETRY_FORM,
     TELEMETRY_GROUP: TELEMETRY_GROUP,
     TICK: TICK,
     TICK_LABEL: TICK_LABEL,
@@ -606,14 +883,53 @@ var library = (function (exports) {
     VHF_REPORT_BITS: VHF_REPORT_BITS,
     VHF_SERIAL_BITS: VHF_SERIAL_BITS,
     VHF_SERIAL_MAX: VHF_SERIAL_MAX,
+    VHF_WORDS_MAX: VHF_WORDS_MAX,
+    VHF_WORDS_MIN: VHF_WORDS_MIN,
+    WAV_CHUNK_LEN: WAV_CHUNK_LEN,
+    WAV_DATA: WAV_DATA,
+    WAV_FMT: WAV_FMT,
+    WAV_FMT_BITS: WAV_FMT_BITS,
+    WAV_FMT_BYTE_RATE: WAV_FMT_BYTE_RATE,
+    WAV_FMT_CHANNELS: WAV_FMT_CHANNELS,
+    WAV_FMT_FRAME: WAV_FMT_FRAME,
+    WAV_FMT_LEN: WAV_FMT_LEN,
+    WAV_FMT_RATE: WAV_FMT_RATE,
+    WAV_HEADER_LEN: WAV_HEADER_LEN,
+    WAV_MONO: WAV_MONO,
+    WAV_PCM: WAV_PCM,
+    WAV_RIFF: WAV_RIFF,
+    WAV_RIFF_LEN: WAV_RIFF_LEN,
+    WAV_TAG_LEN: WAV_TAG_LEN,
+    WAV_WAVE: WAV_WAVE,
     WINDOW_SCALE: WINDOW_SCALE,
+    WORD_73: WORD_73,
+    WORD_CQ: WORD_CQ,
+    WORD_CQ_MOD: WORD_CQ_MOD,
+    WORD_CQ_SP: WORD_CQ_SP,
+    WORD_DE: WORD_DE,
     WORD_LEN: WORD_LEN,
+    WORD_QRZ: WORD_QRZ,
+    WORD_R: WORD_R,
+    WORD_RR73: WORD_RR73,
+    WORD_RR73_NEXT: WORD_RR73_NEXT,
+    WORD_RRR: WORD_RRR,
+    WORD_R_SP: WORD_R_SP,
+    WORD_TU: WORD_TU,
+    WORD_TU_SP: WORD_TU_SP,
+    WSPR_AFFIX_LEN: WSPR_AFFIX_LEN,
+    WSPR_CALL_FORM: WSPR_CALL_FORM,
+    WSPR_CALL_MAX: WSPR_CALL_MAX,
+    WSPR_CALL_MIN: WSPR_CALL_MIN,
     WSPR_DBM_BITS: WSPR_DBM_BITS,
+    WSPR_DBM_FORM: WSPR_DBM_FORM,
     WSPR_DBM_MAX: WSPR_DBM_MAX,
     WSPR_DBM_SCALE: WSPR_DBM_SCALE,
     WSPR_KIND_BIT: WSPR_KIND_BIT,
     WSPR_PREFIXES: WSPR_PREFIXES,
-    WSPR_PREFIX_BITS: WSPR_PREFIX_BITS
+    WSPR_PREFIX_BITS: WSPR_PREFIX_BITS,
+    WSPR_SUFFIX_2_LEN: WSPR_SUFFIX_2_LEN,
+    WSPR_WORDS: WSPR_WORDS,
+    WSPR_WORDS_GRID: WSPR_WORDS_GRID
   });
 
   // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
@@ -869,13 +1185,11 @@ var library = (function (exports) {
   // ldpc.js -- the error-correcting code: 77 message bits, a CRC of 14 bits and 83
   // parity bits. A codeword is a Uint8Array of 174 bits.
 
-  const HEX_BITS = 4;
-
   /** parity[m*LDPC_K + k] is 1 if parity bit m adds up information bit k */
   const parityOf = new Uint8Array(LDPC_M*LDPC_K);
   GENERATOR.forEach((row, m) => {
     for (let k = 0; k < LDPC_K; k++) {
-      const digit = parseInt(row[k >> 2], 16);
+      const digit = parseInt(row[Math.floor(k/HEX_BITS)], HEX_BASE);
       parityOf[m*LDPC_K + k] = digit >> (HEX_BITS - 1 - k % HEX_BITS) & 1;
     }
   });
@@ -931,15 +1245,13 @@ var library = (function (exports) {
     }));
   }
 
-  const TANH_LIMIT = 7.90531110763549805;
   /** rational fit, error < 1e-6 */
   function tanh(x) {
     if (x > TANH_LIMIT) x = TANH_LIMIT;
     else if (x < -TANH_LIMIT) x = -TANH_LIMIT;
     const y = x*x;
-    const p = ((((((-276076847742355e-30*y + 2.00018790482477e-13)*y - 8.60467152213735e-11)*y + 5.12229709037114e-08)*y
-      + 1.48572235717979e-05)*y + 6.37261928875436e-04)*y + 4.89352455891786e-03)*x;
-    const q = ((1.19825839466702e-06*y + 1.18534705686654e-04)*y + 2.26843463243900e-03)*y + 4.89352518554385e-03;
+    const p = ((((((TANH_P13*y + TANH_P11)*y + TANH_P9)*y + TANH_P7)*y + TANH_P5)*y + TANH_P3)*y + TANH_P1)*x;
+    const q = ((TANH_Q6*y + TANH_Q4)*y + TANH_Q2)*y + TANH_Q0;
     return p/q;
   }
 
@@ -947,11 +1259,11 @@ var library = (function (exports) {
   function twiceAtanh(x) {
     const z = x < 0 ? -x : x;
     let y;
-    if (z <= 0.664) y = z*(2/0.83);
-    else if (z <= 0.9217) y = (z - 0.4064)*(2/0.322);
-    else if (z <= 0.9951) y = (z - 0.8378)*(2/0.0524);
-    else if (z <= 0.9998) y = (z - 0.9914)*(2/0.0012);
-    else y = 14;
+    if (z <= ATANH_LIMIT_1) y = z*(2/ATANH_SLOPE_1);
+    else if (z <= ATANH_LIMIT_2) y = (z - ATANH_OFFSET_2)*(2/ATANH_SLOPE_2);
+    else if (z <= ATANH_LIMIT_3) y = (z - ATANH_OFFSET_3)*(2/ATANH_SLOPE_3);
+    else if (z <= ATANH_LIMIT_4) y = (z - ATANH_OFFSET_4)*(2/ATANH_SLOPE_4);
+    else y = 2*ATANH_MAX;
     return x < 0 ? -y : y;
   }
 
@@ -1015,10 +1327,10 @@ var library = (function (exports) {
   // advances, so each triple turns up once. The result is the codeword with the smallest
   // weighted distance.
 
-  const WORD = 32, WORDS = Math.ceil(LDPC_N$1/WORD);        // a codeword is a row of 6 words
-  const PARITY_WORD = LDPC_K >> 5, PARITY_SHIFT = LDPC_K & 31;           // where the parity bits start
+  const WORDS = Math.ceil(LDPC_N$1/CODE_WORD_BITS);       // a codeword is a row of 6 words
+  const PARITY_WORD = LDPC_K >> CODE_WORD_SHIFT, PARITY_SHIFT = LDPC_K & CODE_WORD_MASK;           // where the parity bits start
   const PARITY_MASK = -1 << PARITY_SHIFT;
-  const HIGH_MASK = 2**(OSD_TEST_BITS - WORD) - 1, HASH_SIZE = 1 << OSD_HASH_BITS, HASH_MASK = HASH_SIZE - 1;
+  const HIGH_MASK = 2**(OSD_TEST_BITS - CODE_WORD_BITS) - 1, HASH_SIZE = 1 << OSD_HASH_BITS, HASH_MASK = HASH_SIZE - 1;
 
   const g = new Int32Array(LDPC_K*WORDS);    // the generator matrix, one row per information bit
   const weight = new Float64Array(LDPC_N$1), column = new Uint8Array(LDPC_N$1);
@@ -1029,14 +1341,14 @@ var library = (function (exports) {
   const pairA = new Uint8Array(next.length), pairB = new Uint8Array(next.length);
 
   function ones(x) {
-    x -= x >>> 1 & 0x55555555;
-    x = (x & 0x33333333) + (x >>> 2 & 0x33333333);
-    return Math.imul(x + (x >>> 4) & 0x0f0f0f0f, 0x01010101) >>> 24;
+    x -= x >>> 1 & BITS_ALTERNATE;
+    x = (x & BITS_PAIRS) + (x >>> 2 & BITS_PAIRS);
+    return Math.imul(x + (x >>> 4) & BITS_NIBBLES, BITS_BYTES) >>> CODE_WORD_BITS - BYTE_BITS;
   }
   /** parity bits 0-31 and 32-39 of a word */
-  const lowBits = w => w[PARITY_WORD] >>> PARITY_SHIFT | w[PARITY_WORD + 1] << WORD - PARITY_SHIFT;
-  const highBits = w => (w[PARITY_WORD + 1] >>> PARITY_SHIFT | w[PARITY_WORD + 2] << WORD - PARITY_SHIFT) & HIGH_MASK;
-  const bitAt = (w, i) => w[i >> 5] >>> (i & 31) & 1;
+  const lowBits = w => w[PARITY_WORD] >>> PARITY_SHIFT | w[PARITY_WORD + 1] << CODE_WORD_BITS - PARITY_SHIFT;
+  const highBits = w => (w[PARITY_WORD + 1] >>> PARITY_SHIFT | w[PARITY_WORD + 2] << CODE_WORD_BITS - PARITY_SHIFT) & HIGH_MASK;
+  const bitAt = (w, i) => w[i >> CODE_WORD_SHIFT] >>> (i & CODE_WORD_MASK) & 1;
 
   /** out = w with row r of the matrix added */
   function addRow(out, w, r) {
@@ -1049,7 +1361,7 @@ var library = (function (exports) {
       if (first && k === PARITY_WORD) x &= PARITY_MASK;
       while (x) {
         const bit = x & -x;
-        sum += weight[k*WORD + 31 - Math.clz32(bit)];
+        sum += weight[k*CODE_WORD_BITS + CODE_WORD_MASK - Math.clz32(bit)];
         if (sum >= limit) return limit;
         x ^= bit;
       }
@@ -1062,20 +1374,20 @@ var library = (function (exports) {
   function reduce() {
     g.fill(0);
     for (let c = 0; c < LDPC_N$1; c++) {
-      const k = c >> 5, bit = 1 << (c & 31), from = column[c];
+      const k = c >> CODE_WORD_SHIFT, bit = 1 << (c & CODE_WORD_MASK), from = column[c];
       if (from < LDPC_K) g[from*WORDS + k] |= bit;
       else for (let r = 0, p = (from - LDPC_K)*LDPC_K; r < LDPC_K; r++) if (parityOf[p + r]) g[r*WORDS + k] |= bit;
     }
     for (let i = 0; i < LDPC_K; i++) {
-      const pivot = i*WORDS, k = i >> 5, bit = 1 << (i & 31);
+      const pivot = i*WORDS, k = i >> CODE_WORD_SHIFT, bit = 1 << (i & CODE_WORD_MASK);
       if (!(g[pivot + k] & bit)) {           // swap in the next column that has this row
         let c = i + 1;
-        while (c < LDPC_K + OSD_PIVOT_EXTRA && !(g[pivot + (c >> 5)] >>> (c & 31) & 1)) c++;
+        while (c < LDPC_K + OSD_PIVOT_EXTRA && !(g[pivot + (c >> CODE_WORD_SHIFT)] >>> (c & CODE_WORD_MASK) & 1)) c++;
         if (c === LDPC_K + OSD_PIVOT_EXTRA) continue;
-        const kc = c >> 5, sc = c & 31;
+        const kc = c >> CODE_WORD_SHIFT, sc = c & CODE_WORD_MASK;
         for (let r = 0; r < LDPC_K*WORDS; r += WORDS) {
-          const differ = (g[r + k] >>> (i & 31) ^ g[r + kc] >>> sc) & 1;
-          g[r + k] ^= differ << (i & 31);
+          const differ = (g[r + k] >>> (i & CODE_WORD_MASK) ^ g[r + kc] >>> sc) & 1;
+          g[r + k] ^= differ << (i & CODE_WORD_MASK);
           g[r + kc] ^= differ << sc;
         }
         const t = column[i]; column[i] = column[c]; column[c] = t;
@@ -1103,7 +1415,7 @@ var library = (function (exports) {
     let count = 0;                           // the bits that may be flipped
     for (let i = 0; i < LDPC_N$1; i++) {
       weight[i] = size[column[i]];
-      if (llr[column[i]] >= 0) hard[i >> 5] |= 1 << (i & 31);
+      if (llr[column[i]] >= 0) hard[i >> CODE_WORD_SHIFT] |= 1 << (i & CODE_WORD_MASK);
       if (i < LDPC_K && !(known && known[column[i]])) free[count++] = i;
     }
     // no flips: where the codeword of the reliable bits differs from the hard decisions
@@ -1164,14 +1476,13 @@ var library = (function (exports) {
   // callsigns.js -- the callsigns heard so far. FT8 sends some callsigns only as a hash
   // of 10, 12 or 22 bits, which is resolved with this table.
 
-  const WORD_BITS = 64;
   const BASE = BigInt(HASH_CHARS.length);
 
   /** hash of a callsign, the given number of bits */
   function hashCall(call, bits) {
     let n = 0n;
     for (const c of call.padEnd(CALL_LEN).slice(0, CALL_LEN)) n = BASE*n + BigInt(HASH_CHARS.indexOf(c));
-    return Number(BigInt.asUintN(WORD_BITS, HASH_MULTIPLIER*n) >> BigInt(WORD_BITS - bits));
+    return Number(BigInt.asUintN(HASH_PRODUCT_BITS, HASH_MULTIPLIER*n) >> BigInt(HASH_PRODUCT_BITS - bits));
   }
 
   const named = call => call ? `<${call}>` : UNKNOWN_CALL;
@@ -1235,19 +1546,13 @@ var library = (function (exports) {
   // message.js -- from the text of a message to its 77 bits and back, after packjt77 of
   // WSJT-X. Bits are Uint8Arrays of 0 and 1.
 
-  const SECTIONS = (`AB AK AL AR AZ BC CO CT DE EB EMA ENY EPA EWA GA GH IA ID IL IN KS KY LA LAX NS MB MDC ME MI MN MO MS
-MT NC ND NE NFL NH NL NLI NM NNJ NNY TER NTX NV OH OK ONE ONN ONS OR ORG PAC PR QC RI SB SC SCV SD SDG SF SFL SJV SK SNJ
-STX SV TN UT VA VI VT WCF WI WMA WNY WPA WTX WV WWA WY DX PE NB`).split(/\s+/);
-  const STATES = (`AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH
-OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB NU YT PEI DC DR FR GD GR OV ZH ZL`).split(/\s+/);
-  for (let i = 1; i <= 99; i++) STATES.push('X' + String(i).padStart(2, '0'));
-
-  const LETTERS = CALL_CHARS_4.length, ALNUM = CALL_CHARS_2.length, DIGITS = 10, FIELDS = 18;
-  const TELEMETRY_CHECK = new RegExp(`^[0-9A-F]{1,${TELEMETRY_DIGITS}}$`);
+  const SECTIONS = SECTIONS$1.split(/\s+/), STATES = STATES$1.split(/\s+/);
+  for (let i = 1; i <= RTTY_OTHER_MAX; i++) STATES.push(RTTY_OTHER_PREFIX + String(i).padStart(2, '0'));
 
   const isInteger = word => /^[+-]?\d+$/.test(word ?? '');
-  const isGrid4 = word => /^[A-R]{2}\d{2}$/.test(word);
-  const isGrid6 = word => /^[A-R]{2}\d{2}[A-X]{2}$/.test(word);
+  const isGrid4 = word => GRID4_FORM.test(word);
+  const isGrid6 = word => GRID6_FORM.test(word);
+  const isToken = word => word === WORD_DE || word === WORD_QRZ || word === WORD_CQ;
   const isHashed = word => word?.startsWith('<') ?? false;
   const inBrackets = word => word.slice(1, word.includes('>') ? word.indexOf('>') : 1);
   const clamp$1 = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
@@ -1312,53 +1617,53 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     // a letter among the first two, a digit second or third, then 1 to 3 letters
     if (!/^(?:[A-Z]|.[A-Z])/.test(base)) return null;
     if (base[0] === 'Q' && base !== PLACEHOLDER_CALL) return null;
-    return /^(?:..\d|.\d(?!\d))[A-Z]{1,3}$/.test(base) ? base : null;
+    return BASE_CALL_FORM.test(base) ? base : null;
   }
 
   /** where the area digit is, if the callsign fits the 28-bit form, else 0 (counted from 1) */
   function standardArea(call) {
     let area = call.length;
-    while (area >= 2 && !/\d/.test(call[area - 1])) area--;
+    while (area >= CALL_AREA_MIN && !/\d/.test(call[area - 1])) area--;
     const prefix = call.slice(0, area - 1), suffix = call.slice(area);
     const digits = prefix.replace(/\D/g, '').length, letters = prefix.replace(/[^A-Z]/g, '').length;
     const suffixLetters = suffix.replace(/[^A-Z]/g, '').length;
-    return area < 2 || area > 3 || letters === 0 || digits >= area - 1 || suffixLetters > 3 ? 0 : area;
+    return area < CALL_AREA_MIN || area > CALL_AREA_MAX || letters === 0 || digits >= area - 1 || suffixLetters > CALL_SUFFIX_MAX ? 0 : area;
   }
 
   /** can the callsign be sent in full in a standard message? */
   const isStandardCall = call => standardArea(call) > 0;
 
   const mixed = (digits, bases) => digits.reduce((n, d, i) => n*bases[i] + d, 0);
-  const CALL_ALPHABETS = [CALL_CHARS_1, CALL_CHARS_2, CALL_CHARS_3, CALL_CHARS_4, CALL_CHARS_4, CALL_CHARS_4];
   const CALL_BASES = CALL_ALPHABETS.map(a => a.length);
 
   /** a callsign, <callsign>, CQ, DE, QRZ or CQ_ with a modifier as a 28-bit number */
   function packCall(word, calls) {
-    if (word === 'DE') return TOKEN_DE;
-    if (word === 'QRZ') return TOKEN_QRZ;
-    if (word === 'CQ') return TOKEN_CQ;
-    if (/^CQ_\d{3}$/.test(word)) return TOKEN_CQ_NUM + Number(word.slice(3));
-    if (/^CQ_[A-Z]{1,4}$/.test(word)) {
-      return TOKEN_CQ_ABC + mixed([...word.slice(3).padStart(4)].map(c => CALL_CHARS_4.indexOf(c)), [1, LETTERS, LETTERS, LETTERS]);
+    if (word === WORD_DE) return TOKEN_DE;
+    if (word === WORD_QRZ) return TOKEN_QRZ;
+    if (word === WORD_CQ) return TOKEN_CQ;
+    if (CQ_NUM_FORM.test(word)) return TOKEN_CQ_NUM + Number(word.slice(WORD_CQ_MOD.length));
+    if (CQ_ABC_FORM.test(word)) {
+      const what = word.slice(WORD_CQ_MOD.length).padStart(CQ_ABC_LEN);
+      return TOKEN_CQ_ABC + mixed([...what].map(c => CALL_CHARS_4.indexOf(c)), Array(CQ_ABC_LEN).fill(LETTER_BASE));
     }
     calls.add(word);
     if (isHashed(word)) return TOKENS + hashCall(inBrackets(word), HASH22);
     const area = standardArea(word);
     if (!area) return TOKENS + hashCall(word, HASH22);
-    const six = (area === 2 ? ' ' + word : word).padEnd(BASE_CALL_LEN).slice(0, BASE_CALL_LEN);
+    const six = (area === CALL_AREA_MIN ? ' ' + word : word).padEnd(BASE_CALL_LEN).slice(0, BASE_CALL_LEN);
     return TOKENS + HASHES + mixed([...six].map((c, i) => CALL_ALPHABETS[i].indexOf(c)), CALL_BASES);
   }
 
   /** the reverse; null if the number stands for no callsign */
   function unpackCall(n, calls) {
     let call;
-    if (n === TOKEN_DE) return 'DE';
-    if (n === TOKEN_QRZ) return 'QRZ';
-    if (n === TOKEN_CQ) return 'CQ';
-    if (n <= TOKEN_CQ_NUM_LAST) return 'CQ_' + String(n - TOKEN_CQ_NUM).padStart(3, '0');
+    if (n === TOKEN_DE) return WORD_DE;
+    if (n === TOKEN_QRZ) return WORD_QRZ;
+    if (n === TOKEN_CQ) return WORD_CQ;
+    if (n <= TOKEN_CQ_NUM_LAST) return WORD_CQ_MOD + String(n - TOKEN_CQ_NUM).padStart(CQ_NUM_DIGITS, '0');
     if (n <= TOKEN_CQ_ABC_LAST) {
-      call = unmix(n - TOKEN_CQ_ABC, Array(4).fill(CALL_CHARS_4)).trim();
-      return call.includes(' ') ? null : 'CQ_' + call;
+      call = unmix(n - TOKEN_CQ_ABC, Array(CQ_ABC_LEN).fill(CALL_CHARS_4)).trim();
+      return call.includes(' ') ? null : WORD_CQ_MOD + call;
     }
     if (n < TOKENS + HASHES) return calls.find(n - TOKENS, HASH22);
     call = unmix(n - TOKENS - HASHES, CALL_ALPHABETS).trim();
@@ -1376,13 +1681,13 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   // ---- grid locators -------------------------------------------------------------
 
-  const packGrid4 = g => mixed([code(g[0]) - code('A'), code(g[1]) - code('A'), +g[2], +g[3]], [1, FIELDS, DIGITS, DIGITS]);
+  const packGrid4 = g => mixed([code(g[0]) - code('A'), code(g[1]) - code('A'), +g[2], +g[3]], [1, GRID_FIELDS, DIGIT_BASE, DIGIT_BASE]);
   const packGrid6 = g => (packGrid4(g)*SUBSQUARES + code(g[4]) - code('A'))*SUBSQUARES + code(g[5]) - code('A');
 
   /** a locator, or null if the number is too large */
   function unpackGrid4(n) {
-    const square = n % (DIGITS*DIGITS), fields = Math.floor(n/(DIGITS*DIGITS));
-    return fields < FIELDS*FIELDS ? letter(Math.floor(fields/FIELDS)) + letter(fields % FIELDS) + twoDigits(square) : null;
+    const square = n % (DIGIT_BASE*DIGIT_BASE), fields = Math.floor(n/(DIGIT_BASE*DIGIT_BASE));
+    return fields < GRID_FIELDS*GRID_FIELDS ? letter(Math.floor(fields/GRID_FIELDS)) + letter(fields % GRID_FIELDS) + twoDigits(square) : null;
   }
   /** base: SUBSQUARES, or SUBSQUARES_OPT if the last two letters can be missing */
   function unpackGrid6(n, base) {
@@ -1410,7 +1715,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   /** K1ABC RR73; W9XYZ <KH1/KH7Z> -08 */
   function packDxpedition(w, calls) {
-    if (w.length !== 5 || w[1] !== 'RR73;' || !/^<.*>/.test(w[3]) || !isInteger(w[4])) return null;
+    if (w.length !== DXP_WORDS || w[1] !== WORD_RR73_NEXT || !/^<.*>/.test(w[3]) || !isInteger(w[4])) return null;
     if (!baseCall(w[0]) || !baseCall(w[2])) return null;
     const n = clamp$1(Math.trunc((Number(w[4]) + DXP_REPORT_OFFSET)/2), 0, DXP_REPORT_MAX);
     const a = packCall(w[0], calls), b = packCall(w[2], calls);
@@ -1421,9 +1726,9 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   /** W9XYZ K1ABC R 17B EMA */
   function packFieldDay(w, calls) {
-    if (w.length < 4 || w.length > 5 || !baseCall(w[0]) || !baseCall(w[1])) return null;
-    const roger = w[2] === 'R', section = SECTIONS.indexOf(w.at(-1)) + 1, entry = /^(\d{1,2})([A-H])$/.exec(w.at(-2));
-    if (!section || !entry || roger !== (w.length === 5)) return null;
+    if (w.length < FD_WORDS_MIN || w.length > FD_WORDS_MAX || !baseCall(w[0]) || !baseCall(w[1])) return null;
+    const roger = w[2] === WORD_R, section = SECTIONS.indexOf(w.at(-1)) + 1, entry = FD_ENTRY_FORM.exec(w.at(-2));
+    if (!section || !entry || roger !== (w.length === FD_WORDS_MAX)) return null;
     const tx = Number(entry[1]);
     if (tx < 1 || tx > FD_TX_MAX) return null;
     const many = tx > FD_TX_PER_TYPE;
@@ -1434,10 +1739,10 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   /** 123456789ABCDEF012 */
   function packTelemetry(text) {
-    if (!TELEMETRY_CHECK.test(text)) return null;
+    if (!TELEMETRY_FORM.test(text)) return null;
     const digits = text.padStart(TELEMETRY_DIGITS, '0'), out = new BitWriter();
     for (let i = 0; i < TELEMETRY_BITS.length; i++) {
-      const group = parseInt(digits.slice(i*TELEMETRY_GROUP, (i + 1)*TELEMETRY_GROUP), 16);
+      const group = parseInt(digits.slice(i*TELEMETRY_GROUP, (i + 1)*TELEMETRY_GROUP), HEX_BASE);
       if (group >= 2**TELEMETRY_BITS[i]) return null;
       out.put(TELEMETRY_BITS[i], group);
     }
@@ -1447,54 +1752,56 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   /** K1ABC FN42 37, PJ4/K1ABC 37 or K1ABC/VE3 37 */
   function packWspr(w, calls) {
     const power = w.at(-1) ?? '', dbm = Math.round(WSPR_DBM_SCALE*Math.min(Number(power), WSPR_DBM_MAX)), out = new BitWriter();
-    if (!/^\d{1,2}$/.test(power)) return null;
-    if (w.length === 3 && w[0].length >= MIN_CALL_LEN && w[0].length <= BASE_CALL_LEN && isGrid4(w[1])) {
+    if (!WSPR_DBM_FORM.test(power)) return null;
+    if (w.length === WSPR_WORDS_GRID && w[0].length >= MIN_CALL_LEN && w[0].length <= BASE_CALL_LEN && isGrid4(w[1])) {
       return out.put(CALL_BITS, packCall(w[0], calls)).put(GRID4_BITS, packGrid4(w[1])).put(WSPR_DBM_BITS, dbm)
         .type(I3_N3, N3_WSPR);
     }
-    if (w.length !== 2 || w[0].length < 5 || w[0].length > 10) return null;
-    const parts = /^([A-Z0-9]+)\/([A-Z0-9]+)$/.exec(w[0]), base = baseCall(w[0]);
+    if (w.length !== WSPR_WORDS || w[0].length < WSPR_CALL_MIN || w[0].length > WSPR_CALL_MAX) return null;
+    const parts = WSPR_CALL_FORM.exec(w[0]), base = baseCall(w[0]);
     if (!parts || !base) return null;
     const [, before, after] = parts;
-    const value = text => mixed([...text].map(c => CALL_CHARS_2.indexOf(c)), Array(text.length).fill(ALNUM));
+    const value = text => mixed([...text].map(c => CALL_CHARS_2.indexOf(c)), Array(text.length).fill(ALNUM_BASE));
     let affix;
-    if (after.length === 3 && !/\d$/.test(after)) return null;
-    if (before.length <= 3) affix = value(before);
-    else if (after.length <= 2) affix = WSPR_PREFIXES + value(after);
-    else if (after.length === 3) affix = WSPR_PREFIXES + value(after.slice(0, 2))*DIGITS + Number(after[2]);
+    if (after.length === WSPR_AFFIX_LEN && !/\d$/.test(after)) return null;
+    if (before.length <= WSPR_AFFIX_LEN) affix = value(before);
+    else if (after.length <= WSPR_SUFFIX_2_LEN) affix = WSPR_PREFIXES + value(after);
+    else if (after.length === WSPR_AFFIX_LEN) affix = WSPR_PREFIXES + value(after.slice(0, -1))*DIGIT_BASE + Number(after.at(-1));
     else return null;
     return out.put(CALL_BITS, packCall(base, calls)).put(WSPR_PREFIX_BITS, affix).put(WSPR_DBM_BITS, dbm).put(1, 1)
       .type(I3_N3, N3_WSPR);
   }
 
+  const hasAffix = (word, affix) => word.length >= MIN_CALL_LEN + affix.length && word.endsWith(affix);
+
   /** CQ K1ABC FN42, K1ABC W9XYZ R-09, K1ABC/P <PJ4/W9XYZ> RR73 and so on */
   function packStandard(w, calls) {
-    if (w.length < 2 || w.length > 4) return null;
-    const hashed = word => isHashed(word) && word.indexOf('>') >= 4, last = w.at(-1);
-    const token = /^(?:DE|CQ|QRZ|CQ_.*)$/.test(w[0]);
+    if (w.length < STD_WORDS_MIN || w.length > STD_WORDS_MAX) return null;
+    const hashed = word => isHashed(word) && word.indexOf('>') >= HASHED_MIN_LEN - 1, last = w.at(-1);
+    const token = isToken(w[0]) || w[0].startsWith(WORD_CQ_MOD);
     if (!(token || hashed(w[0]) || baseCall(w[0])) || !(hashed(w[1]) || baseCall(w[1]))) return null;
     if ((isHashed(w[0]) && w[1].includes('/')) || (isHashed(w[1]) && w[0].includes('/'))) return null;
-    if (w.length === 4 && w[2] !== 'R') return null;
+    if (w.length === STD_WORDS_MAX && w[2] !== WORD_R) return null;
     let roger = 0, end;
-    if (w.length === 2) {
+    if (w.length === STD_WORDS_MIN) {
       if (w[1].includes('/')) return null;
       end = MAX_GRID4 + REPORT_BLANK;
-    } else if (/^[A-R]{2}\d{2}/.test(last)) {
-      roger = w[2] === 'R' ? 1 : 0;            // RR73 is sent as a locator, too
+    } else if (GRID4_START_FORM.test(last)) {
+      roger = w[2] === WORD_R ? 1 : 0;            // RR73 is sent as a locator, too
       end = packGrid4(last);
-    } else if (/^R?[+-]\d+$/.test(last)) {
-      roger = last[0] === 'R' ? 1 : 0;
+    } else if (REPORT_FORM.test(last)) {
+      roger = last.startsWith(WORD_R) ? 1 : 0;
       let db = Number(last.slice(roger));
       if (db >= REPORT_WRAP_MIN && db <= REPORT_WRAP_MAX) db += REPORT_WRAP;
       end = MAX_GRID4 + REPORT_OFFSET + db;
     } else {
-      const known = {RRR: REPORT_RRR, 73: REPORT_73}[last];
+      const known = {[WORD_RRR]: REPORT_RRR, [WORD_73]: REPORT_73}[last];
       if (!known) return null;
       end = MAX_GRID4 + known;
     }
-    const portable = w.slice(0, 2).some(word => /...\/P$/.test(word));
+    const portable = w.slice(0, 2).some(word => hasAffix(word, SUFFIX_P));
     const callOf = word => token && word === w[0] || isHashed(word) ? word : baseCall(word);
-    const affix = word => /...\/[PR]$/.test(word) ? 1 : 0;
+    const affix = word => hasAffix(word, SUFFIX_P) || hasAffix(word, SUFFIX_R) ? 1 : 0;
     return new BitWriter().put(CALL_BITS, packCall(callOf(w[0]), calls)).put(1, affix(w[0]))
       .put(CALL_BITS, packCall(callOf(w[1]), calls)).put(1, affix(w[1])).put(1, roger).put(GRID4_BITS, end)
       .type(portable ? I3_STANDARD_P : I3_STANDARD);
@@ -1502,14 +1809,15 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   /** TU; W9XYZ K1ABC R 579 MA or W9XYZ G8ABC 559 0013 */
   function packRtty(words, calls) {
-    const thanks = words[0] === 'TU;', w = thanks ? words.slice(1) : words, roger = w[2] === 'R';
-    if (words.length < 4 || words.length > 6 || w.length !== (roger ? 5 : 4) || !baseCall(w[0]) || !baseCall(w[1])) return null;
+    const thanks = words[0] === WORD_TU, w = thanks ? words.slice(1) : words, roger = w[2] === WORD_R;
+    if (words.length < RTTY_WORDS || words.length > RTTY_WORDS_MAX || w.length !== RTTY_WORDS + (roger ? 1 : 0)) return null;
+    if (!baseCall(w[0]) || !baseCall(w[1])) return null;
     const rst = w.at(-2), last = w.at(-1), state = STATES.indexOf(last) + 1;
-    if (!/^5[2-9]9$/.test(rst)) return null;
+    if (!RTTY_REPORT_FORM.test(rst)) return null;
     const serial = isInteger(last) ? Number(last) : 0;
     if (!state && serial <= 0) return null;
     return new BitWriter().put(1, thanks).put(CALL_BITS, packCall(w[0], calls)).put(CALL_BITS, packCall(w[1], calls)).put(1, roger)
-      .put(RTTY_REPORT_BITS, clamp$1((Number(rst) - RTTY_REPORT_BASE)/10, 0, RTTY_REPORT_MAX))
+      .put(RTTY_REPORT_BITS, clamp$1((Number(rst) - RTTY_REPORT_BASE)/RTTY_REPORT_STEP, 0, RTTY_REPORT_MAX))
       .put(RTTY_EXCH_BITS, state ? RTTY_STATE_BASE + state : serial).type(I3_RTTY);
   }
 
@@ -1517,13 +1825,13 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   /** CQ PJ4/K1ABC, <W9XYZ> PJ4/K1ABC RRR or PJ4/K1ABC <W9XYZ> 73 */
   function packNonstandard(w, calls) {
-    if (w.length !== 2 && w.length !== 3) return null;
-    const cq = w[0] === 'CQ', bare = w.slice(0, 2).map(word => isHashed(word) ? word.slice(1, -1) : word);
+    if (w.length < NONSTD_WORDS_MIN || w.length > NONSTD_WORDS_MAX) return null;
+    const cq = w[0] === WORD_CQ, bare = w.slice(0, 2).map(word => isHashed(word) ? word.slice(1, -1) : word);
     const end = cq ? 0 : NONSTD_ENDS.indexOf(w[2] ? ' ' + w[2] : '');
-    if (cq ? w.length > 2 || w[1].length <= 4 : !w.slice(0, 2).some(isHashed)) return null;
+    if (cq ? w.length > NONSTD_WORDS_MIN || w[1].length < NONSTD_CQ_MIN : !w.slice(0, 2).some(isHashed)) return null;
     if (end < 0 || bare.every(call => baseCall(call) === call)) return null;
     const flip = !cq && !isHashed(w[0]), full = flip ? bare[0] : bare[1], other = w[flip ? 1 : 0];
-    if (!/^[A-Z0-9/]{1,11}$/.test(full)) return null;
+    if (!NONSTD_CALL_FORM.test(full)) return null;
     let n = 0n;
     for (const c of full.padStart(CALL_LEN)) n = n*CALL58_BASE + BigInt(HASH_CHARS.indexOf(c));
     calls.add(cq ? w[1] : other);
@@ -1533,8 +1841,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   /** <PA3XYZ> <G4ABC/P> R 590003 IO91NP */
   function packEuVhf(w, calls) {
-    const roger = w[2] === 'R', exchange = Number(w.at(-2));
-    if (w.length !== (roger ? 5 : 4) || !isHashed(w[0]) || !isHashed(w[1]) || !isInteger(w.at(-2)) || !isGrid6(w.at(-1))) return null;
+    const roger = w[2] === WORD_R, exchange = Number(w.at(-2));
+    if (w.length !== (roger ? VHF_WORDS_MAX : VHF_WORDS_MIN) || !isHashed(w[0]) || !isHashed(w[1]) || !isInteger(w.at(-2)) || !isGrid6(w.at(-1))) return null;
     if (exchange < VHF_EXCH_MIN || exchange > VHF_EXCH_MAX) return null;
     calls.add(w[1]);
     calls.add(w[0]);                         // last: it is the one with the short hash
@@ -1549,12 +1857,14 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   function pack(message, calls) {
     const text = message.slice(0, MSG_LEN).trim().replace(/ +/g, ' ').toUpperCase();
     const w = text ? text.split(' ').map(word => word.slice(0, WORD_LEN)) : [];
-    const special = /^(?:CQ|DE|QRZ)$/.test(w[0] ?? '');
-    if (w[0] === 'CQ' && w.length >= 3 && baseCall(w[2])) w.splice(0, 2, ('CQ_' + w[1]).slice(0, WORD_LEN));
+    const special = isToken(w[0]);
+    if (w[0] === WORD_CQ && w.length >= 3 && baseCall(w[2])) w.splice(0, 2, (WORD_CQ_MOD + w[1]).slice(0, WORD_LEN));
     return (special ? null : packDxpedition(w, calls) ?? packFieldDay(w, calls) ?? packTelemetry(text))
       ?? packWspr(w, calls) ?? packStandard(w, calls) ?? packRtty(w, calls) ?? packNonstandard(w, calls) ?? packEuVhf(w, calls)
       ?? packText(text);
   }
+
+  const isCq = word => word === WORD_CQ || word.startsWith(WORD_CQ_SP);
 
   // ---- unpacking -----------------------------------------------------------------
 
@@ -1565,7 +1875,6 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     const add = call => { if (learn) calls.add(call); };
     const isMine = (hash, size) => myCall.length >= MIN_CALL_LEN && hash === hashCall(myCall, size);
     const call28 = () => unpackCall(r.get(CALL_BITS), calls);
-    const isToken = call => /^(?:DE|QRZ|CQ)$/.test(call);
     let text = null;
 
     if (i3 === I3_N3 && n3 === N3_FREE_TEXT) text = unpackText(bits) || null;
@@ -1573,50 +1882,50 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       const a = call28(), b = call28(), n10 = r.get(HASH10), db = 2*r.get(DXP_REPORT_BITS) - DXP_REPORT_OFFSET;
       if (!a || !b || isToken(a) || isToken(b)) return null;
       const his = hisCall.length >= MIN_CALL_LEN && hashCall(hisCall, HASH10) === n10;
-      text = `${a} RR73; ${b} ${his ? `<${hisCall}>` : calls.find(n10, HASH10)} ${report(db)}`;
+      text = `${a} ${WORD_RR73_NEXT} ${b} ${his ? `<${hisCall}>` : calls.find(n10, HASH10)} ${report(db)}`;
     } else if (i3 === I3_N3 && (n3 === N3_FIELD_DAY || n3 === N3_FIELD_DAY_2)) {
       const a = call28(), b = call28(), roger = r.get(1), tx = r.get(FD_TX_BITS) + 1 + (n3 === N3_FIELD_DAY_2 ? FD_TX_PER_TYPE : 0);
       const kind = letter(r.get(FD_CLASS_BITS)), section = SECTIONS[r.get(FD_SECTION_BITS) - 1];
       if (!a || !b || isToken(a) || isToken(b) || !section) return null;
-      text = `${a} ${b} ${roger ? 'R ' : ''}${tx}${kind} ${section}`;
+      text = `${a} ${b} ${roger ? WORD_R_SP : ''}${tx}${kind} ${section}`;
     } else if (i3 === I3_N3 && n3 === N3_TELEMETRY) {
-      text = TELEMETRY_BITS.map(n => r.get(n).toString(16).toUpperCase().padStart(TELEMETRY_GROUP, '0')).join('').replace(/^0+/, '');
+      text = TELEMETRY_BITS.map(n => r.get(n).toString(HEX_BASE).toUpperCase().padStart(TELEMETRY_GROUP, '0')).join('').replace(/^0+/, '');
     } else if (i3 === I3_N3 && n3 === N3_WSPR) text = unpackWspr(bits, r, calls, add);
     else if (i3 === I3_STANDARD || i3 === I3_STANDARD_P) {
-      const ends = i3 === I3_STANDARD ? '/R' : '/P', words = [];
+      const ends = i3 === I3_STANDARD ? SUFFIX_R : SUFFIX_P, words = [];
       for (let i = 0; i < 2; i++) {
         const n = r.get(CALL_BITS), affix = r.get(1);
         let call = i === 0 && isMine(n - TOKENS, HASH22) ? `<${myCall}>` : unpackCall(n, calls);
         if (!call) return null;
-        if (i === 0) call = call.replace(/^CQ_/, 'CQ ');
-        if (!isHashed(call) && !/^(?:DE|CQ)(?: |$)/.test(call)) {
+        if (i === 0 && call.startsWith(WORD_CQ_MOD)) call = WORD_CQ_SP + call.slice(WORD_CQ_MOD.length);
+        if (!isHashed(call) && call !== WORD_DE && !isCq(call)) {
           if (affix) call += ends;
           add(call);
         }
         words.push(call);
       }
-      const roger = r.get(1), end = r.get(GRID4_BITS), cq = /^CQ(?: |$)/.test(words[0]);
+      const roger = r.get(1), end = r.get(GRID4_BITS), cq = isCq(words[0]);
       if (end <= MAX_GRID4) {
         const grid = unpackGrid4(end);
         if (!grid || (cq && roger)) return null;
-        words.push(...roger ? ['R', grid] : [grid]);
+        words.push(...roger ? [WORD_R, grid] : [grid]);
       } else {
         let n = end - MAX_GRID4;
         if (cq && n >= REPORT_RRR) return null;
         if (n >= REPORT_FIRST) {
           n -= REPORT_OFFSET;
           if (n > REPORT_MAX) n -= REPORT_WRAP;
-          words.push((roger ? 'R' : '') + report(n));
-        } else if (n !== REPORT_BLANK) words.push({[REPORT_RRR]: 'RRR', [REPORT_RR73]: 'RR73', [REPORT_73]: '73'}[n]);
+          words.push((roger ? WORD_R : '') + report(n));
+        } else if (n !== REPORT_BLANK) words.push({[REPORT_RRR]: WORD_RRR, [REPORT_RR73]: WORD_RR73, [REPORT_73]: WORD_73}[n]);
       }
       text = words.join(' ');
     } else if (i3 === I3_RTTY) {
-      const thanks = r.get(1), a = call28(), b = call28(), roger = r.get(1), rst = RTTY_REPORT_BASE + 10*r.get(RTTY_REPORT_BITS);
+      const thanks = r.get(1), a = call28(), b = call28(), roger = r.get(1), rst = RTTY_REPORT_BASE + RTTY_REPORT_STEP*r.get(RTTY_REPORT_BITS);
       const n = r.get(RTTY_EXCH_BITS), state = STATES[n - RTTY_STATE_BASE - 1];
       if (!a || !b) return null;
-      text = `${thanks ? 'TU; ' : ''}${a} ${b}${roger ? ' R' : ''}`;
+      text = `${thanks ? WORD_TU_SP : ''}${a} ${b}${roger ? ` ${WORD_R}` : ''}`;
       if (state) text += ` ${rst} ${state}`;
-      else if (n >= 1 && n < RTTY_STATE_BASE) text += ` ${rst} ${String(n).padStart(4, '0')}`;
+      else if (n >= 1 && n < RTTY_STATE_BASE) text += ` ${rst} ${String(n).padStart(SERIAL_DIGITS, '0')}`;
     } else if (i3 === I3_NONSTANDARD) {
       const n12 = r.get(HASH12);
       let n = r.getBig(CALL58_BITS), full = '';
@@ -1626,16 +1935,16 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       let other = calls.find(n12, HASH12);
       add(full);
       if (!flip && isMine(n12, HASH12) && (other === UNKNOWN_CALL || full === hisCall)) other = `<${myCall}>`;
-      if (cq) text = `CQ ${flip ? other : full}`;
+      if (cq) text = WORD_CQ_SP + (flip ? other : full);
       else text = (flip ? `${full} ${other}` : `${other} ${full}`) + NONSTD_ENDS[end];
     } else if (i3 === I3_EU_VHF) {
       const n12 = r.get(HASH12), n22 = r.get(HASH22), roger = r.get(1), rs = VHF_REPORT_BASE + r.get(VHF_REPORT_BITS);
       const serial = r.get(VHF_SERIAL_BITS), grid = r.get(GRID6_BITS);
       if (grid >= MAX_GRID6) return null;
       const a = isMine(n12, HASH12) ? `<${myCall}>` : calls.find(n12, HASH12);
-      text = `${a} ${calls.find(n22, HASH22)} ${roger ? 'R ' : ''}${rs}${String(serial).padStart(4, '0')} ${unpackGrid6(grid, SUBSQUARES)}`;
+      text = `${a} ${calls.find(n22, HASH22)} ${roger ? WORD_R_SP : ''}${rs}${String(serial).padStart(SERIAL_DIGITS, '0')} ${unpackGrid6(grid, SUBSQUARES)}`;
     }
-    if (text === null || text.startsWith('CQ <')) return null;
+    if (text === null || text.startsWith(BAD_CQ)) return null;
     return text.slice(0, MSG_LEN).trimEnd();
   }
 
@@ -1654,11 +1963,11 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     }
     let affix = r.get(WSPR_PREFIX_BITS), full;          // PJ4/K1ABC 37 or K1ABC/VE3 37
     if (!call) return null;
-    if (affix < WSPR_PREFIXES) full = `${affix.toString(ALNUM).toUpperCase()}/${call}`;
+    if (affix < WSPR_PREFIXES) full = `${affix.toString(ALNUM_BASE).toUpperCase()}/${call}`;
     else {
       affix -= WSPR_PREFIXES;
-      if (affix >= ALNUM*ALNUM*DIGITS) return null;
-      const text = affix < ALNUM*ALNUM ? affix.toString(ALNUM) : Math.floor(affix/DIGITS).toString(ALNUM).padStart(2, '0') + affix % DIGITS;
+      if (affix >= ALNUM_BASE*ALNUM_BASE*DIGIT_BASE) return null;
+      const text = affix < ALNUM_BASE*ALNUM_BASE ? affix.toString(ALNUM_BASE) : Math.floor(affix/DIGIT_BASE).toString(ALNUM_BASE).padStart(WSPR_SUFFIX_2_LEN, '0') + affix % DIGIT_BASE;
       full = `${call}/${text.toUpperCase()}`;
     }
     add(full);
@@ -2009,7 +2318,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     let signal = 0;
     for (let k = 0; k < SYMBOLS; k++) signal += tonePower[k*TONES + tones[k]];
     const ratio = signal/noise/SNR_NOISE_SCALE - 1;
-    return 10*Math.log10(ratio > SNR_RATIO_MIN ? ratio : SNR_RATIO_FLOOR) - SNR_BANDWIDTH_DB;
+    return DB_PER_BEL*Math.log10(ratio > SNR_RATIO_MIN ? ratio : SNR_RATIO_FLOOR) - SNR_BANDWIDTH_DB;
   }
 
   /** Decodes one candidate.
@@ -2184,14 +2493,14 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   /** the value at a percentile; values: a typed array, which is not changed */
   function percentile(values, percent) {
     if (!values.length) return 0;
-    const rank = Math.round(values.length*percent/100);
+    const rank = Math.round(values.length*percent/PERCENT);
     return values.slice().sort()[Math.min(Math.max(rank, 1), values.length) - 1];
   }
 
   /** noise level in dB of the bins low ... high of a power spectrum; power[0] is bin 1 */
   function noiseBaseline(power, low, high) {
     const db = new Float32Array(high - low + 1);
-    for (let i = 0; i < db.length; i++) db[i] = 10*Math.log10(power[low + i - 1]);
+    for (let i = 0; i < db.length; i++) db[i] = DB_PER_BEL*Math.log10(power[low + i - 1]);
     const length = Math.floor(db.length/BASE_SEGMENTS), x = [], y = [];
     for (let s = 0; s < BASE_SEGMENTS; s++) {
       const segment = db.subarray(s*length, (s + 1)*length), level = percentile(segment, BASE_PERCENTILE);
@@ -2223,8 +2532,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   // Spectra are kept by bin, one row per bin. The rows have zeros at both ends for lags
   // that run off the recording.
   const FIRST$1 = -SYNC_LAG_MAX + SYNC_LAG_START - 1;       // spectrum of the first symbol at the first lag
-  const PAD = 56;                            // at least -FIRST
-  const ROW = PAD + SYNC_SPECTRA + 20;
+  const PAD = SYNC_PAD;                      // at least -FIRST
+  const ROW = PAD + SYNC_SPECTRA + SYNC_PAD_END;
   const TONE_SPAN = SYMBOL_STEPS*COSTAS_LEN$1;
 
   class Search {
@@ -2351,16 +2660,16 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   function erf(x) {
     const z = Math.abs(x);
     let result;
-    if (z < 2.5) {                           // power series
+    if (z < ERF_SERIES_END) {                // power series
       let term = z, sum = z;
-      for (let n = 1; Math.abs(term) > 1e-17*sum; n++) {
+      for (let n = 1; Math.abs(term) > ERF_PRECISION*sum; n++) {
         term *= -z*z/n;
         sum += term/(2*n + 1);
       }
       result = 2/Math.sqrt(Math.PI)*sum;
     } else {                                 // continued fraction
       let f = 0;
-      for (let n = 60; n > 0; n--) f = n/2/(z + f);
+      for (let n = ERF_FRACTIONS; n > 0; n--) f = n/2/(z + f);
       result = 1 - Math.exp(-z*z)/((z + f)*Math.sqrt(Math.PI));
     }
     return x < 0 ? -result : result;
@@ -2672,7 +2981,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
         for (const candidate of candidates) {
           if (band.wouldFail(candidate, passDepth)) continue;
           const level = noise[Math.round(candidate.freq/SPEC_DF$1) - lowBin];
-          const result = decodeCandidate(band.spectrum, candidate.freq, candidate.time, 10**((level - BASE_REF_DB)/10), context);
+          const result = decodeCandidate(band.spectrum, candidate.freq, candidate.time, DB_PER_BEL**((level - BASE_REF_DB)/DB_PER_BEL), context);
           if (result.failed === undefined) results.push({...result, sync: candidate.sync});
           else if (result.failed) band.recordFailure(candidate, passDepth, result.failed);
         }
@@ -2749,53 +3058,53 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
   // wav.js -- read and write 16-bit WAV files.
 
-  const RIFF_LEN = 12, CHUNK_LEN = 8, FMT_LEN = 16, HEADER_LEN = 44, PCM = 1, BITS = 16, BYTES = 2;
-
   /** The samples and the sample rate of a WAV file with one channel, from a Uint8Array, Buffer
    * or ArrayBuffer. Throws an Error if it is something else. */
   function readWav(data) {
     const bytes = data instanceof ArrayBuffer ? new DataView(data) : new DataView(data.buffer, data.byteOffset, data.byteLength);
-    const length = bytes.byteLength, tag = at => String.fromCharCode(...[0, 1, 2, 3].map(i => bytes.getUint8(at + i)));
-    if (length < RIFF_LEN || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('not a WAV file');
+    const length = bytes.byteLength, tag = at => Array.from({length: WAV_TAG_LEN}, (_, i) => String.fromCharCode(bytes.getUint8(at + i))).join('');
+    if (length < WAV_RIFF_LEN || tag(0) !== WAV_RIFF || tag(WAV_CHUNK_LEN) !== WAV_WAVE) throw new Error('not a WAV file');
     let format = null, samples = new Int16Array(0);
-    for (let at = RIFF_LEN; at + CHUNK_LEN <= length;) {
-      const name = tag(at), size = bytes.getUint32(at + 4, true), start = at + CHUNK_LEN;
-      if (name === 'fmt ' && start + FMT_LEN <= length) {
-        format = {channels: bytes.getUint16(start + 2, true), rate: bytes.getUint32(start + 4, true), bits: bytes.getUint16(start + 14, true)};
-      } else if (name === 'data') {
-        const count = Math.floor(Math.min(size, length - start)/BYTES);
-        samples = Int16Array.from({length: count}, (_, i) => bytes.getInt16(start + BYTES*i, true));
+    for (let at = WAV_RIFF_LEN; at + WAV_CHUNK_LEN <= length;) {
+      const name = tag(at), size = bytes.getUint32(at + WAV_TAG_LEN, true), start = at + WAV_CHUNK_LEN;
+      if (name === WAV_FMT && start + WAV_FMT_LEN <= length) {
+        format = {channels: bytes.getUint16(start + WAV_FMT_CHANNELS, true), rate: bytes.getUint32(start + WAV_FMT_RATE, true),
+          bits: bytes.getUint16(start + WAV_FMT_BITS, true)};
+      } else if (name === WAV_DATA) {
+        const count = Math.floor(Math.min(size, length - start)/SAMPLE_BYTES);
+        samples = Int16Array.from({length: count}, (_, i) => bytes.getInt16(start + SAMPLE_BYTES*i, true));
         break;
       }
       at = start + size + size % 2;
     }
     if (!format) throw new Error('no fmt chunk');
-    if (format.channels !== 1 || format.bits !== BITS) throw new Error('need mono 16-bit PCM');
+    if (format.channels !== WAV_MONO || format.bits !== SAMPLE_BITS) throw new Error('need mono 16-bit PCM');
     return {rate: format.rate, samples};
   }
 
   /** A WAV file as a Uint8Array. channels: arrays of numbers from -1 to 1 */
   function writeWav(channels, rate) {
-    const count = Math.max(...channels.map(c => c.length)), size = count*channels.length*BYTES;
-    const file = new Uint8Array(HEADER_LEN + size), out = new DataView(file.buffer);
+    const count = Math.max(...channels.map(c => c.length)), frame = channels.length*SAMPLE_BYTES, size = count*frame;
+    const file = new Uint8Array(WAV_HEADER_LEN + size), out = new DataView(file.buffer);
     const tag = (text, at) => [...text].forEach((c, i) => out.setUint8(at + i, c.charCodeAt(0)));
-    tag('RIFF', 0);
-    out.setUint32(4, HEADER_LEN - CHUNK_LEN + size, true);
-    tag('WAVEfmt ', 8);
-    out.setUint32(16, FMT_LEN, true);
-    out.setUint16(20, PCM, true);
-    out.setUint16(22, channels.length, true);
-    out.setUint32(24, rate, true);
-    out.setUint32(28, rate*channels.length*BYTES, true);
-    out.setUint16(32, channels.length*BYTES, true);
-    out.setUint16(34, BITS, true);
-    tag('data', 36);
-    out.setUint32(40, size, true);
-    let at = HEADER_LEN;
+    const chunk = (name, at, length) => {
+      tag(name, at);
+      out.setUint32(at + WAV_TAG_LEN, length, true);
+      return at + WAV_CHUNK_LEN;
+    };
+    tag(WAV_WAVE, chunk(WAV_RIFF, 0, WAV_HEADER_LEN - WAV_CHUNK_LEN + size));
+    const format = chunk(WAV_FMT, WAV_RIFF_LEN, WAV_FMT_LEN);
+    out.setUint16(format, WAV_PCM, true);
+    out.setUint16(format + WAV_FMT_CHANNELS, channels.length, true);
+    out.setUint32(format + WAV_FMT_RATE, rate, true);
+    out.setUint32(format + WAV_FMT_BYTE_RATE, rate*frame, true);
+    out.setUint16(format + WAV_FMT_FRAME, frame, true);
+    out.setUint16(format + WAV_FMT_BITS, SAMPLE_BITS, true);
+    let at = chunk(WAV_DATA, format + WAV_FMT_LEN, size);
     for (let i = 0; i < count; i++) {
       for (const channel of channels) {
         out.setInt16(at, Math.trunc(Math.min(Math.max(channel[i] ?? 0, -1), 1)*SAMPLE_MAX), true);
-        at += BYTES;
+        at += SAMPLE_BYTES;
       }
     }
     return file;
@@ -2812,7 +3121,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   /** modified Bessel function of order 0 */
   function bessel(x) {
     let sum = 1;
-    for (let k = 1, term = 1; term > 1e-12*sum; k++) sum += term *= (x/2/k)**2;
+    for (let k = 1, term = 1; term > BESSEL_PRECISION*sum; k++) sum += term *= (x/2/k)**2;
     return sum;
   }
   const sinc = x => x ? Math.sin(Math.PI*x)/(Math.PI*x) : 1;
@@ -2913,29 +3222,26 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   /** settings of the picture and their defaults */
   const SPECTROGRAM_DEFAULTS = {
-    low: 0, high: 4000,                      // Hz
-    darkest: -8, brightest: 24,              // dB relative to the noise
-    rowPixels: 2,                            // height of each 0.04 s of time
+    low: LOW_FREQUENCY, high: HIGH_FREQUENCY,          // Hz
+    darkest: DARKEST_DB, brightest: BRIGHTEST_DB,      // dB relative to the noise
+    rowPixels: ROW_PIXELS,                 // height of each 0.04 s of time
     evenOut: false,                          // take out level changes over time
     boxes: true, labels: true, ruler: true, syncCurve: true,
-    syncMax: 6, syncHeight: 90,              // value at the top of the curve, and its height in pixels
+    syncMax: SYNC_MAXIMUM, syncHeight: SYNC_HEIGHT,     // value at the top of the curve, and its height in pixels
     noise: null                              // level of each column, instead of the one of this recording
   };
 
   // ---- palette ---------------------------------------------------------------------------
 
-  // a gradient from navy over blue, grey and yellow to red: position, red, green, blue
-  const GRADIENT = [[0, 0, 0, 36], [0.18, 8, 16, 150], [0.38, 22, 36, 210], [0.55, 70, 110, 205], [0.66, 170, 185, 190],
-    [0.76, 236, 232, 120], [0.86, 255, 224, 40], [0.94, 255, 150, 10], [1, 214, 26, 20]];
-  const palette = new Uint8Array(3*PALETTE_SIZE);
+  const palette = new Uint8Array(RGB*PALETTE_SIZE);
   for (let i = 0; i < GRADIENT_SIZE; i++) {
     const t = i/(GRADIENT_SIZE - 1), k = clamp(GRADIENT.findIndex(point => t <= point[0]), 1, GRADIENT.length - 1);
     const [t0, ...a] = GRADIENT[k - 1], [t1, ...b] = GRADIENT[k];
-    palette.set(a.map((v, j) => Math.floor(v + (t - t0)/(t1 - t0)*(b[j] - v) + 0.5)), 3*i);
+    palette.set(a.map((v, j) => Math.floor(v + (t - t0)/(t1 - t0)*(b[j] - v) + 0.5)), RGB*i);
   }
-  for (const [colour, ...rgb] of [[COL_RULER, 0, 0, 0], [COL_TICK, 190, 190, 190], [COL_TEXT, 255, 255, 255],
-    [COL_TEXT_BACK, 12, 12, 28], [COL_BOX, 255, 0, 255], [COL_SYNC, 255, 255, 255], [COL_THRESHOLD, 140, 140, 150]]) {
-    palette.set(rgb, 3*colour);
+  for (const [colour, rgb] of [[COL_RULER, RGB_RULER], [COL_TICK, RGB_TICK], [COL_TEXT, RGB_TEXT], [COL_TEXT_BACK, RGB_TEXT_BACK],
+    [COL_BOX, RGB_BOX], [COL_SYNC, RGB_SYNC], [COL_THRESHOLD, RGB_THRESHOLD]]) {
+    palette.set(rgb, RGB*colour);
   }
 
   // ---- drawing ---------------------------------------------------------------------------
@@ -2986,7 +3292,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     let first = 0, last = samples.length - 1;
     while (first < samples.length && samples[first] === 0) first++;
     while (last > first && samples[last] === 0) last--;
-    return last - first + 1 < 4*SPEC_FFT ? [0, samples.length - 1] : [first + SPEC_BINS, last - SPEC_BINS];
+    return last - first + 1 < MIN_FFTS*SPEC_FFT ? [0, samples.length - 1] : [first + SPEC_BINS, last - SPEC_BINS];
   }
 
   /** Draws a recording.
@@ -3022,7 +3328,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
     const span = set.brightest - set.darkest > 0 ? set.brightest - set.darkest : 1, db = new Float32Array(width);
     for (let r = 0; r < rows; r++) {
-      for (let x = 0; x < width; x++) db[x] = 10*Math.log10(Math.max(power[r*width + x], TINY_POWER)/noise[x]);
+      for (let x = 0; x < width; x++) db[x] = DB_PER_BEL*Math.log10(Math.max(power[r*width + x], TINY_POWER)/noise[x]);
       const offset = set.evenOut ? nth(db, width >> 1) + MEDIAN_DB : 0;
       for (let x = 0; x < width; x++) {
         const colour = Math.floor(clamp((db[x] - offset - set.darkest)/span, 0, 1)*(GRADIENT_SIZE - 1) + 0.5);
@@ -3073,7 +3379,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       if (left + size + 1 >= picture.width) left = picture.width - size - 2;
       if (left < 1) {
         left = 1;
-        if (size > picture.width - 3) shown = text.slice(0, Math.trunc((picture.width - 3)/GLYPH_ADVANCE));
+        if (size > picture.width - LABEL_EDGE) shown = text.slice(0, Math.trunc((picture.width - LABEL_EDGE)/GLYPH_ADVANCE));
       }
       picture.fill(left - 1, top - 1, left + shown.length*GLYPH_ADVANCE, Math.min(top + GLYPH_HEIGHT, bottom - 1), COL_TEXT_BACK);
       picture.text(left, top, shown, COL_TEXT);

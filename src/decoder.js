@@ -125,7 +125,7 @@ export class Decoder {
       for (const candidate of candidates) {
         if (band.wouldFail(candidate, passDepth)) continue;
         const level = noise[Math.round(candidate.freq/C.SPEC_DF) - lowBin];
-        const result = decodeCandidate(band.spectrum, candidate.freq, candidate.time, 10**((level - C.BASE_REF_DB)/10), context);
+        const result = decodeCandidate(band.spectrum, candidate.freq, candidate.time, C.DB_PER_BEL**((level - C.BASE_REF_DB)/C.DB_PER_BEL), context);
         if (result.failed === undefined) results.push({...result, sync: candidate.sync});
         else if (result.failed) band.recordFailure(candidate, passDepth, result.failed);
       }

@@ -1,6 +1,9 @@
 // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
 // bp.js -- belief propagation, the first and faster stage of the error correction.
-import {BIT_CHECKS, BP_MAX_ITER, BP_MIN_CHECKS, BP_MIN_ITER, BP_STALL, CHECK_BITS, LDPC_K, LDPC_M, LDPC_N} from './constants.js';
+import {ATANH_LIMIT_1, ATANH_LIMIT_2, ATANH_LIMIT_3, ATANH_LIMIT_4, ATANH_MAX, ATANH_OFFSET_2, ATANH_OFFSET_3, ATANH_OFFSET_4,
+  ATANH_SLOPE_1, ATANH_SLOPE_2, ATANH_SLOPE_3, ATANH_SLOPE_4, BIT_CHECKS, BP_MAX_ITER, BP_MIN_CHECKS, BP_MIN_ITER, BP_STALL,
+  CHECK_BITS, LDPC_K, LDPC_M, LDPC_N, TANH_LIMIT, TANH_P1, TANH_P11, TANH_P13, TANH_P3, TANH_P5, TANH_P7, TANH_P9, TANH_Q0,
+  TANH_Q2, TANH_Q4, TANH_Q6} from './constants.js';
 import {CHECKS} from './ldpc-tables.js';
 import {crcOf} from './ldpc.js';
 
@@ -16,15 +19,13 @@ const edgesOf = new Uint16Array(LDPC_N*BIT_CHECKS);
   }));
 }
 
-const TANH_LIMIT = 7.90531110763549805;
 /** rational fit, error < 1e-6 */
 function tanh(x) {
   if (x > TANH_LIMIT) x = TANH_LIMIT;
   else if (x < -TANH_LIMIT) x = -TANH_LIMIT;
   const y = x*x;
-  const p = ((((((-2.76076847742355e-16*y + 2.00018790482477e-13)*y - 8.60467152213735e-11)*y + 5.12229709037114e-08)*y
-    + 1.48572235717979e-05)*y + 6.37261928875436e-04)*y + 4.89352455891786e-03)*x;
-  const q = ((1.19825839466702e-06*y + 1.18534705686654e-04)*y + 2.26843463243900e-03)*y + 4.89352518554385e-03;
+  const p = ((((((TANH_P13*y + TANH_P11)*y + TANH_P9)*y + TANH_P7)*y + TANH_P5)*y + TANH_P3)*y + TANH_P1)*x;
+  const q = ((TANH_Q6*y + TANH_Q4)*y + TANH_Q2)*y + TANH_Q0;
   return p/q;
 }
 
@@ -32,11 +33,11 @@ function tanh(x) {
 function twiceAtanh(x) {
   const z = x < 0 ? -x : x;
   let y;
-  if (z <= 0.664) y = z*(2/0.83);
-  else if (z <= 0.9217) y = (z - 0.4064)*(2/0.322);
-  else if (z <= 0.9951) y = (z - 0.8378)*(2/0.0524);
-  else if (z <= 0.9998) y = (z - 0.9914)*(2/0.0012);
-  else y = 14;
+  if (z <= ATANH_LIMIT_1) y = z*(2/ATANH_SLOPE_1);
+  else if (z <= ATANH_LIMIT_2) y = (z - ATANH_OFFSET_2)*(2/ATANH_SLOPE_2);
+  else if (z <= ATANH_LIMIT_3) y = (z - ATANH_OFFSET_3)*(2/ATANH_SLOPE_3);
+  else if (z <= ATANH_LIMIT_4) y = (z - ATANH_OFFSET_4)*(2/ATANH_SLOPE_4);
+  else y = 2*ATANH_MAX;
   return x < 0 ? -y : y;
 }
 

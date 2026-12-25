@@ -348,7 +348,7 @@ function snrOf(tones, noise) {
   let signal = 0;
   for (let k = 0; k < SYMBOLS; k++) signal += tonePower[k*TONES + tones[k]];
   const ratio = signal/noise/C.SNR_NOISE_SCALE - 1;
-  return 10*Math.log10(ratio > C.SNR_RATIO_MIN ? ratio : C.SNR_RATIO_FLOOR) - C.SNR_BANDWIDTH_DB;
+  return C.DB_PER_BEL*Math.log10(ratio > C.SNR_RATIO_MIN ? ratio : C.SNR_RATIO_FLOOR) - C.SNR_BANDWIDTH_DB;
 }
 
 /** Decodes one candidate.

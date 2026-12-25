@@ -1,16 +1,14 @@
 // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
 // ldpc.js -- the error-correcting code: 77 message bits, a CRC of 14 bits and 83
 // parity bits. A codeword is a Uint8Array of 174 bits.
-import {LDPC_N, LDPC_K, LDPC_M, MSG_BITS, CRC_BITS, CRC_INPUT_BITS, CRC_POLYNOMIAL} from './constants.js';
+import {LDPC_N, LDPC_K, LDPC_M, MSG_BITS, CRC_BITS, CRC_INPUT_BITS, CRC_POLYNOMIAL, HEX_BASE, HEX_BITS} from './constants.js';
 import {GENERATOR} from './ldpc-tables.js';
-
-const HEX_BITS = 4;
 
 /** parity[m*LDPC_K + k] is 1 if parity bit m adds up information bit k */
 export const parityOf = new Uint8Array(LDPC_M*LDPC_K);
 GENERATOR.forEach((row, m) => {
   for (let k = 0; k < LDPC_K; k++) {
-    const digit = parseInt(row[k >> 2], 16);
+    const digit = parseInt(row[Math.floor(k/HEX_BITS)], HEX_BASE);
     parityOf[m*LDPC_K + k] = digit >> (HEX_BITS - 1 - k % HEX_BITS) & 1;
   }
 });

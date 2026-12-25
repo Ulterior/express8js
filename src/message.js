@@ -4,19 +4,13 @@
 import * as C from './constants.js';
 import {hashCall} from './callsigns.js';
 
-const SECTIONS = (`AB AK AL AR AZ BC CO CT DE EB EMA ENY EPA EWA GA GH IA ID IL IN KS KY LA LAX NS MB MDC ME MI MN MO MS
-MT NC ND NE NFL NH NL NLI NM NNJ NNY TER NTX NV OH OK ONE ONN ONS OR ORG PAC PR QC RI SB SC SCV SD SDG SF SFL SJV SK SNJ
-STX SV TN UT VA VI VT WCF WI WMA WNY WPA WTX WV WWA WY DX PE NB`).split(/\s+/);
-const STATES = (`AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH
-OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB NU YT PEI DC DR FR GD GR OV ZH ZL`).split(/\s+/);
-for (let i = 1; i <= 99; i++) STATES.push('X' + String(i).padStart(2, '0'));
-
-const LETTERS = C.CALL_CHARS_4.length, ALNUM = C.CALL_CHARS_2.length, DIGITS = 10, FIELDS = 18;
-const TELEMETRY_CHECK = new RegExp(`^[0-9A-F]{1,${C.TELEMETRY_DIGITS}}$`);
+const SECTIONS = C.SECTIONS.split(/\s+/), STATES = C.STATES.split(/\s+/);
+for (let i = 1; i <= C.RTTY_OTHER_MAX; i++) STATES.push(C.RTTY_OTHER_PREFIX + String(i).padStart(2, '0'));
 
 const isInteger = word => /^[+-]?\d+$/.test(word ?? '');
-const isGrid4 = word => /^[A-R]{2}\d{2}$/.test(word);
-const isGrid6 = word => /^[A-R]{2}\d{2}[A-X]{2}$/.test(word);
+const isGrid4 = word => C.GRID4_FORM.test(word);
+const isGrid6 = word => C.GRID6_FORM.test(word);
+const isToken = word => word === C.WORD_DE || word === C.WORD_QRZ || word === C.WORD_CQ;
 const isHashed = word => word?.startsWith('<') ?? false;
 const inBrackets = word => word.slice(1, word.includes('>') ? word.indexOf('>') : 1);
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
@@ -81,56 +75,56 @@ export function baseCall(word) {
   // a letter among the first two, a digit second or third, then 1 to 3 letters
   if (!/^(?:[A-Z]|.[A-Z])/.test(base)) return null;
   if (base[0] === 'Q' && base !== C.PLACEHOLDER_CALL) return null;
-  return /^(?:..\d|.\d(?!\d))[A-Z]{1,3}$/.test(base) ? base : null;
+  return C.BASE_CALL_FORM.test(base) ? base : null;
 }
 
 /** where the area digit is, if the callsign fits the 28-bit form, else 0 (counted from 1) */
 function standardArea(call) {
   let area = call.length;
-  while (area >= 2 && !/\d/.test(call[area - 1])) area--;
+  while (area >= C.CALL_AREA_MIN && !/\d/.test(call[area - 1])) area--;
   const prefix = call.slice(0, area - 1), suffix = call.slice(area);
   const digits = prefix.replace(/\D/g, '').length, letters = prefix.replace(/[^A-Z]/g, '').length;
   const suffixLetters = suffix.replace(/[^A-Z]/g, '').length;
-  return area < 2 || area > 3 || letters === 0 || digits >= area - 1 || suffixLetters > 3 ? 0 : area;
+  return area < C.CALL_AREA_MIN || area > C.CALL_AREA_MAX || letters === 0 || digits >= area - 1 || suffixLetters > C.CALL_SUFFIX_MAX ? 0 : area;
 }
 
 /** can the callsign be sent in full in a standard message? */
 export const isStandardCall = call => standardArea(call) > 0;
 
 const mixed = (digits, bases) => digits.reduce((n, d, i) => n*bases[i] + d, 0);
-const CALL_ALPHABETS = [C.CALL_CHARS_1, C.CALL_CHARS_2, C.CALL_CHARS_3, C.CALL_CHARS_4, C.CALL_CHARS_4, C.CALL_CHARS_4];
-const CALL_BASES = CALL_ALPHABETS.map(a => a.length);
+const CALL_BASES = C.CALL_ALPHABETS.map(a => a.length);
 
 /** a callsign, <callsign>, CQ, DE, QRZ or CQ_ with a modifier as a 28-bit number */
 function packCall(word, calls) {
-  if (word === 'DE') return C.TOKEN_DE;
-  if (word === 'QRZ') return C.TOKEN_QRZ;
-  if (word === 'CQ') return C.TOKEN_CQ;
-  if (/^CQ_\d{3}$/.test(word)) return C.TOKEN_CQ_NUM + Number(word.slice(3));
-  if (/^CQ_[A-Z]{1,4}$/.test(word)) {
-    return C.TOKEN_CQ_ABC + mixed([...word.slice(3).padStart(4)].map(c => C.CALL_CHARS_4.indexOf(c)), [1, LETTERS, LETTERS, LETTERS]);
+  if (word === C.WORD_DE) return C.TOKEN_DE;
+  if (word === C.WORD_QRZ) return C.TOKEN_QRZ;
+  if (word === C.WORD_CQ) return C.TOKEN_CQ;
+  if (C.CQ_NUM_FORM.test(word)) return C.TOKEN_CQ_NUM + Number(word.slice(C.WORD_CQ_MOD.length));
+  if (C.CQ_ABC_FORM.test(word)) {
+    const what = word.slice(C.WORD_CQ_MOD.length).padStart(C.CQ_ABC_LEN);
+    return C.TOKEN_CQ_ABC + mixed([...what].map(c => C.CALL_CHARS_4.indexOf(c)), Array(C.CQ_ABC_LEN).fill(C.LETTER_BASE));
   }
   calls.add(word);
   if (isHashed(word)) return C.TOKENS + hashCall(inBrackets(word), C.HASH22);
   const area = standardArea(word);
   if (!area) return C.TOKENS + hashCall(word, C.HASH22);
-  const six = (area === 2 ? ' ' + word : word).padEnd(C.BASE_CALL_LEN).slice(0, C.BASE_CALL_LEN);
-  return C.TOKENS + C.HASHES + mixed([...six].map((c, i) => CALL_ALPHABETS[i].indexOf(c)), CALL_BASES);
+  const six = (area === C.CALL_AREA_MIN ? ' ' + word : word).padEnd(C.BASE_CALL_LEN).slice(0, C.BASE_CALL_LEN);
+  return C.TOKENS + C.HASHES + mixed([...six].map((c, i) => C.CALL_ALPHABETS[i].indexOf(c)), CALL_BASES);
 }
 
 /** the reverse; null if the number stands for no callsign */
 function unpackCall(n, calls) {
   let call;
-  if (n === C.TOKEN_DE) return 'DE';
-  if (n === C.TOKEN_QRZ) return 'QRZ';
-  if (n === C.TOKEN_CQ) return 'CQ';
-  if (n <= C.TOKEN_CQ_NUM_LAST) return 'CQ_' + String(n - C.TOKEN_CQ_NUM).padStart(3, '0');
+  if (n === C.TOKEN_DE) return C.WORD_DE;
+  if (n === C.TOKEN_QRZ) return C.WORD_QRZ;
+  if (n === C.TOKEN_CQ) return C.WORD_CQ;
+  if (n <= C.TOKEN_CQ_NUM_LAST) return C.WORD_CQ_MOD + String(n - C.TOKEN_CQ_NUM).padStart(C.CQ_NUM_DIGITS, '0');
   if (n <= C.TOKEN_CQ_ABC_LAST) {
-    call = unmix(n - C.TOKEN_CQ_ABC, Array(4).fill(C.CALL_CHARS_4)).trim();
-    return call.includes(' ') ? null : 'CQ_' + call;
+    call = unmix(n - C.TOKEN_CQ_ABC, Array(C.CQ_ABC_LEN).fill(C.CALL_CHARS_4)).trim();
+    return call.includes(' ') ? null : C.WORD_CQ_MOD + call;
   }
   if (n < C.TOKENS + C.HASHES) return calls.find(n - C.TOKENS, C.HASH22);
-  call = unmix(n - C.TOKENS - C.HASHES, CALL_ALPHABETS).trim();
+  call = unmix(n - C.TOKENS - C.HASHES, C.CALL_ALPHABETS).trim();
   return call.includes(' ') ? null : call;
 }
 function unmix(n, alphabets) {
@@ -145,13 +139,13 @@ function unmix(n, alphabets) {
 
 // ---- grid locators -------------------------------------------------------------
 
-const packGrid4 = g => mixed([code(g[0]) - code('A'), code(g[1]) - code('A'), +g[2], +g[3]], [1, FIELDS, DIGITS, DIGITS]);
+const packGrid4 = g => mixed([code(g[0]) - code('A'), code(g[1]) - code('A'), +g[2], +g[3]], [1, C.GRID_FIELDS, C.DIGIT_BASE, C.DIGIT_BASE]);
 const packGrid6 = g => (packGrid4(g)*C.SUBSQUARES + code(g[4]) - code('A'))*C.SUBSQUARES + code(g[5]) - code('A');
 
 /** a locator, or null if the number is too large */
 function unpackGrid4(n) {
-  const square = n % (DIGITS*DIGITS), fields = Math.floor(n/(DIGITS*DIGITS));
-  return fields < FIELDS*FIELDS ? letter(Math.floor(fields/FIELDS)) + letter(fields % FIELDS) + twoDigits(square) : null;
+  const square = n % (C.DIGIT_BASE*C.DIGIT_BASE), fields = Math.floor(n/(C.DIGIT_BASE*C.DIGIT_BASE));
+  return fields < C.GRID_FIELDS*C.GRID_FIELDS ? letter(Math.floor(fields/C.GRID_FIELDS)) + letter(fields % C.GRID_FIELDS) + twoDigits(square) : null;
 }
 /** base: SUBSQUARES, or SUBSQUARES_OPT if the last two letters can be missing */
 function unpackGrid6(n, base) {
@@ -179,7 +173,7 @@ function unpackText(bits) {
 
 /** K1ABC RR73; W9XYZ <KH1/KH7Z> -08 */
 function packDxpedition(w, calls) {
-  if (w.length !== 5 || w[1] !== 'RR73;' || !/^<.*>/.test(w[3]) || !isInteger(w[4])) return null;
+  if (w.length !== C.DXP_WORDS || w[1] !== C.WORD_RR73_NEXT || !/^<.*>/.test(w[3]) || !isInteger(w[4])) return null;
   if (!baseCall(w[0]) || !baseCall(w[2])) return null;
   const n = clamp(Math.trunc((Number(w[4]) + C.DXP_REPORT_OFFSET)/2), 0, C.DXP_REPORT_MAX);
   const a = packCall(w[0], calls), b = packCall(w[2], calls);
@@ -190,9 +184,9 @@ function packDxpedition(w, calls) {
 
 /** W9XYZ K1ABC R 17B EMA */
 function packFieldDay(w, calls) {
-  if (w.length < 4 || w.length > 5 || !baseCall(w[0]) || !baseCall(w[1])) return null;
-  const roger = w[2] === 'R', section = SECTIONS.indexOf(w.at(-1)) + 1, entry = /^(\d{1,2})([A-H])$/.exec(w.at(-2));
-  if (!section || !entry || roger !== (w.length === 5)) return null;
+  if (w.length < C.FD_WORDS_MIN || w.length > C.FD_WORDS_MAX || !baseCall(w[0]) || !baseCall(w[1])) return null;
+  const roger = w[2] === C.WORD_R, section = SECTIONS.indexOf(w.at(-1)) + 1, entry = C.FD_ENTRY_FORM.exec(w.at(-2));
+  if (!section || !entry || roger !== (w.length === C.FD_WORDS_MAX)) return null;
   const tx = Number(entry[1]);
   if (tx < 1 || tx > C.FD_TX_MAX) return null;
   const many = tx > C.FD_TX_PER_TYPE;
@@ -203,10 +197,10 @@ function packFieldDay(w, calls) {
 
 /** 123456789ABCDEF012 */
 function packTelemetry(text) {
-  if (!TELEMETRY_CHECK.test(text)) return null;
+  if (!C.TELEMETRY_FORM.test(text)) return null;
   const digits = text.padStart(C.TELEMETRY_DIGITS, '0'), out = new BitWriter();
   for (let i = 0; i < C.TELEMETRY_BITS.length; i++) {
-    const group = parseInt(digits.slice(i*C.TELEMETRY_GROUP, (i + 1)*C.TELEMETRY_GROUP), 16);
+    const group = parseInt(digits.slice(i*C.TELEMETRY_GROUP, (i + 1)*C.TELEMETRY_GROUP), C.HEX_BASE);
     if (group >= 2**C.TELEMETRY_BITS[i]) return null;
     out.put(C.TELEMETRY_BITS[i], group);
   }
@@ -216,54 +210,56 @@ function packTelemetry(text) {
 /** K1ABC FN42 37, PJ4/K1ABC 37 or K1ABC/VE3 37 */
 function packWspr(w, calls) {
   const power = w.at(-1) ?? '', dbm = Math.round(C.WSPR_DBM_SCALE*Math.min(Number(power), C.WSPR_DBM_MAX)), out = new BitWriter();
-  if (!/^\d{1,2}$/.test(power)) return null;
-  if (w.length === 3 && w[0].length >= C.MIN_CALL_LEN && w[0].length <= C.BASE_CALL_LEN && isGrid4(w[1])) {
+  if (!C.WSPR_DBM_FORM.test(power)) return null;
+  if (w.length === C.WSPR_WORDS_GRID && w[0].length >= C.MIN_CALL_LEN && w[0].length <= C.BASE_CALL_LEN && isGrid4(w[1])) {
     return out.put(C.CALL_BITS, packCall(w[0], calls)).put(C.GRID4_BITS, packGrid4(w[1])).put(C.WSPR_DBM_BITS, dbm)
       .type(C.I3_N3, C.N3_WSPR);
   }
-  if (w.length !== 2 || w[0].length < 5 || w[0].length > 10) return null;
-  const parts = /^([A-Z0-9]+)\/([A-Z0-9]+)$/.exec(w[0]), base = baseCall(w[0]);
+  if (w.length !== C.WSPR_WORDS || w[0].length < C.WSPR_CALL_MIN || w[0].length > C.WSPR_CALL_MAX) return null;
+  const parts = C.WSPR_CALL_FORM.exec(w[0]), base = baseCall(w[0]);
   if (!parts || !base) return null;
   const [, before, after] = parts;
-  const value = text => mixed([...text].map(c => C.CALL_CHARS_2.indexOf(c)), Array(text.length).fill(ALNUM));
+  const value = text => mixed([...text].map(c => C.CALL_CHARS_2.indexOf(c)), Array(text.length).fill(C.ALNUM_BASE));
   let affix;
-  if (after.length === 3 && !/\d$/.test(after)) return null;
-  if (before.length <= 3) affix = value(before);
-  else if (after.length <= 2) affix = C.WSPR_PREFIXES + value(after);
-  else if (after.length === 3) affix = C.WSPR_PREFIXES + value(after.slice(0, 2))*DIGITS + Number(after[2]);
+  if (after.length === C.WSPR_AFFIX_LEN && !/\d$/.test(after)) return null;
+  if (before.length <= C.WSPR_AFFIX_LEN) affix = value(before);
+  else if (after.length <= C.WSPR_SUFFIX_2_LEN) affix = C.WSPR_PREFIXES + value(after);
+  else if (after.length === C.WSPR_AFFIX_LEN) affix = C.WSPR_PREFIXES + value(after.slice(0, -1))*C.DIGIT_BASE + Number(after.at(-1));
   else return null;
   return out.put(C.CALL_BITS, packCall(base, calls)).put(C.WSPR_PREFIX_BITS, affix).put(C.WSPR_DBM_BITS, dbm).put(1, 1)
     .type(C.I3_N3, C.N3_WSPR);
 }
 
+const hasAffix = (word, affix) => word.length >= C.MIN_CALL_LEN + affix.length && word.endsWith(affix);
+
 /** CQ K1ABC FN42, K1ABC W9XYZ R-09, K1ABC/P <PJ4/W9XYZ> RR73 and so on */
 function packStandard(w, calls) {
-  if (w.length < 2 || w.length > 4) return null;
-  const hashed = word => isHashed(word) && word.indexOf('>') >= 4, last = w.at(-1);
-  const token = /^(?:DE|CQ|QRZ|CQ_.*)$/.test(w[0]);
+  if (w.length < C.STD_WORDS_MIN || w.length > C.STD_WORDS_MAX) return null;
+  const hashed = word => isHashed(word) && word.indexOf('>') >= C.HASHED_MIN_LEN - 1, last = w.at(-1);
+  const token = isToken(w[0]) || w[0].startsWith(C.WORD_CQ_MOD);
   if (!(token || hashed(w[0]) || baseCall(w[0])) || !(hashed(w[1]) || baseCall(w[1]))) return null;
   if ((isHashed(w[0]) && w[1].includes('/')) || (isHashed(w[1]) && w[0].includes('/'))) return null;
-  if (w.length === 4 && w[2] !== 'R') return null;
+  if (w.length === C.STD_WORDS_MAX && w[2] !== C.WORD_R) return null;
   let roger = 0, end;
-  if (w.length === 2) {
+  if (w.length === C.STD_WORDS_MIN) {
     if (w[1].includes('/')) return null;
     end = C.MAX_GRID4 + C.REPORT_BLANK;
-  } else if (/^[A-R]{2}\d{2}/.test(last)) {
-    roger = w[2] === 'R' ? 1 : 0;            // RR73 is sent as a locator, too
+  } else if (C.GRID4_START_FORM.test(last)) {
+    roger = w[2] === C.WORD_R ? 1 : 0;            // RR73 is sent as a locator, too
     end = packGrid4(last);
-  } else if (/^R?[+-]\d+$/.test(last)) {
-    roger = last[0] === 'R' ? 1 : 0;
+  } else if (C.REPORT_FORM.test(last)) {
+    roger = last.startsWith(C.WORD_R) ? 1 : 0;
     let db = Number(last.slice(roger));
     if (db >= C.REPORT_WRAP_MIN && db <= C.REPORT_WRAP_MAX) db += C.REPORT_WRAP;
     end = C.MAX_GRID4 + C.REPORT_OFFSET + db;
   } else {
-    const known = {RRR: C.REPORT_RRR, 73: C.REPORT_73}[last];
+    const known = {[C.WORD_RRR]: C.REPORT_RRR, [C.WORD_73]: C.REPORT_73}[last];
     if (!known) return null;
     end = C.MAX_GRID4 + known;
   }
-  const portable = w.slice(0, 2).some(word => /...\/P$/.test(word));
+  const portable = w.slice(0, 2).some(word => hasAffix(word, C.SUFFIX_P));
   const callOf = word => token && word === w[0] || isHashed(word) ? word : baseCall(word);
-  const affix = word => /...\/[PR]$/.test(word) ? 1 : 0;
+  const affix = word => hasAffix(word, C.SUFFIX_P) || hasAffix(word, C.SUFFIX_R) ? 1 : 0;
   return new BitWriter().put(C.CALL_BITS, packCall(callOf(w[0]), calls)).put(1, affix(w[0]))
     .put(C.CALL_BITS, packCall(callOf(w[1]), calls)).put(1, affix(w[1])).put(1, roger).put(C.GRID4_BITS, end)
     .type(portable ? C.I3_STANDARD_P : C.I3_STANDARD);
@@ -271,14 +267,15 @@ function packStandard(w, calls) {
 
 /** TU; W9XYZ K1ABC R 579 MA or W9XYZ G8ABC 559 0013 */
 function packRtty(words, calls) {
-  const thanks = words[0] === 'TU;', w = thanks ? words.slice(1) : words, roger = w[2] === 'R';
-  if (words.length < 4 || words.length > 6 || w.length !== (roger ? 5 : 4) || !baseCall(w[0]) || !baseCall(w[1])) return null;
+  const thanks = words[0] === C.WORD_TU, w = thanks ? words.slice(1) : words, roger = w[2] === C.WORD_R;
+  if (words.length < C.RTTY_WORDS || words.length > C.RTTY_WORDS_MAX || w.length !== C.RTTY_WORDS + (roger ? 1 : 0)) return null;
+  if (!baseCall(w[0]) || !baseCall(w[1])) return null;
   const rst = w.at(-2), last = w.at(-1), state = STATES.indexOf(last) + 1;
-  if (!/^5[2-9]9$/.test(rst)) return null;
+  if (!C.RTTY_REPORT_FORM.test(rst)) return null;
   const serial = isInteger(last) ? Number(last) : 0;
   if (!state && serial <= 0) return null;
   return new BitWriter().put(1, thanks).put(C.CALL_BITS, packCall(w[0], calls)).put(C.CALL_BITS, packCall(w[1], calls)).put(1, roger)
-    .put(C.RTTY_REPORT_BITS, clamp((Number(rst) - C.RTTY_REPORT_BASE)/10, 0, C.RTTY_REPORT_MAX))
+    .put(C.RTTY_REPORT_BITS, clamp((Number(rst) - C.RTTY_REPORT_BASE)/C.RTTY_REPORT_STEP, 0, C.RTTY_REPORT_MAX))
     .put(C.RTTY_EXCH_BITS, state ? C.RTTY_STATE_BASE + state : serial).type(C.I3_RTTY);
 }
 
@@ -286,13 +283,13 @@ const CALL58_BASE = BigInt(C.HASH_CHARS.length);
 
 /** CQ PJ4/K1ABC, <W9XYZ> PJ4/K1ABC RRR or PJ4/K1ABC <W9XYZ> 73 */
 function packNonstandard(w, calls) {
-  if (w.length !== 2 && w.length !== 3) return null;
-  const cq = w[0] === 'CQ', bare = w.slice(0, 2).map(word => isHashed(word) ? word.slice(1, -1) : word);
+  if (w.length < C.NONSTD_WORDS_MIN || w.length > C.NONSTD_WORDS_MAX) return null;
+  const cq = w[0] === C.WORD_CQ, bare = w.slice(0, 2).map(word => isHashed(word) ? word.slice(1, -1) : word);
   const end = cq ? 0 : C.NONSTD_ENDS.indexOf(w[2] ? ' ' + w[2] : '');
-  if (cq ? w.length > 2 || w[1].length <= 4 : !w.slice(0, 2).some(isHashed)) return null;
+  if (cq ? w.length > C.NONSTD_WORDS_MIN || w[1].length < C.NONSTD_CQ_MIN : !w.slice(0, 2).some(isHashed)) return null;
   if (end < 0 || bare.every(call => baseCall(call) === call)) return null;
   const flip = !cq && !isHashed(w[0]), full = flip ? bare[0] : bare[1], other = w[flip ? 1 : 0];
-  if (!/^[A-Z0-9/]{1,11}$/.test(full)) return null;
+  if (!C.NONSTD_CALL_FORM.test(full)) return null;
   let n = 0n;
   for (const c of full.padStart(C.CALL_LEN)) n = n*CALL58_BASE + BigInt(C.HASH_CHARS.indexOf(c));
   calls.add(cq ? w[1] : other);
@@ -302,8 +299,8 @@ function packNonstandard(w, calls) {
 
 /** <PA3XYZ> <G4ABC/P> R 590003 IO91NP */
 function packEuVhf(w, calls) {
-  const roger = w[2] === 'R', exchange = Number(w.at(-2));
-  if (w.length !== (roger ? 5 : 4) || !isHashed(w[0]) || !isHashed(w[1]) || !isInteger(w.at(-2)) || !isGrid6(w.at(-1))) return null;
+  const roger = w[2] === C.WORD_R, exchange = Number(w.at(-2));
+  if (w.length !== (roger ? C.VHF_WORDS_MAX : C.VHF_WORDS_MIN) || !isHashed(w[0]) || !isHashed(w[1]) || !isInteger(w.at(-2)) || !isGrid6(w.at(-1))) return null;
   if (exchange < C.VHF_EXCH_MIN || exchange > C.VHF_EXCH_MAX) return null;
   calls.add(w[1]);
   calls.add(w[0]);                         // last: it is the one with the short hash
@@ -318,12 +315,14 @@ function packEuVhf(w, calls) {
 export function pack(message, calls) {
   const text = message.slice(0, C.MSG_LEN).trim().replace(/ +/g, ' ').toUpperCase();
   const w = text ? text.split(' ').map(word => word.slice(0, C.WORD_LEN)) : [];
-  const special = /^(?:CQ|DE|QRZ)$/.test(w[0] ?? '');
-  if (w[0] === 'CQ' && w.length >= 3 && baseCall(w[2])) w.splice(0, 2, ('CQ_' + w[1]).slice(0, C.WORD_LEN));
+  const special = isToken(w[0]);
+  if (w[0] === C.WORD_CQ && w.length >= 3 && baseCall(w[2])) w.splice(0, 2, (C.WORD_CQ_MOD + w[1]).slice(0, C.WORD_LEN));
   return (special ? null : packDxpedition(w, calls) ?? packFieldDay(w, calls) ?? packTelemetry(text))
     ?? packWspr(w, calls) ?? packStandard(w, calls) ?? packRtty(w, calls) ?? packNonstandard(w, calls) ?? packEuVhf(w, calls)
     ?? packText(text);
 }
+
+const isCq = word => word === C.WORD_CQ || word.startsWith(C.WORD_CQ_SP);
 
 // ---- unpacking -----------------------------------------------------------------
 
@@ -334,7 +333,6 @@ export function unpack(bits, calls, {learn = true, myCall = '', hisCall = ''} = 
   const add = call => { if (learn) calls.add(call); };
   const isMine = (hash, size) => myCall.length >= C.MIN_CALL_LEN && hash === hashCall(myCall, size);
   const call28 = () => unpackCall(r.get(C.CALL_BITS), calls);
-  const isToken = call => /^(?:DE|QRZ|CQ)$/.test(call);
   let text = null;
 
   if (i3 === C.I3_N3 && n3 === C.N3_FREE_TEXT) text = unpackText(bits) || null;
@@ -342,50 +340,50 @@ export function unpack(bits, calls, {learn = true, myCall = '', hisCall = ''} = 
     const a = call28(), b = call28(), n10 = r.get(C.HASH10), db = 2*r.get(C.DXP_REPORT_BITS) - C.DXP_REPORT_OFFSET;
     if (!a || !b || isToken(a) || isToken(b)) return null;
     const his = hisCall.length >= C.MIN_CALL_LEN && hashCall(hisCall, C.HASH10) === n10;
-    text = `${a} RR73; ${b} ${his ? `<${hisCall}>` : calls.find(n10, C.HASH10)} ${report(db)}`;
+    text = `${a} ${C.WORD_RR73_NEXT} ${b} ${his ? `<${hisCall}>` : calls.find(n10, C.HASH10)} ${report(db)}`;
   } else if (i3 === C.I3_N3 && (n3 === C.N3_FIELD_DAY || n3 === C.N3_FIELD_DAY_2)) {
     const a = call28(), b = call28(), roger = r.get(1), tx = r.get(C.FD_TX_BITS) + 1 + (n3 === C.N3_FIELD_DAY_2 ? C.FD_TX_PER_TYPE : 0);
     const kind = letter(r.get(C.FD_CLASS_BITS)), section = SECTIONS[r.get(C.FD_SECTION_BITS) - 1];
     if (!a || !b || isToken(a) || isToken(b) || !section) return null;
-    text = `${a} ${b} ${roger ? 'R ' : ''}${tx}${kind} ${section}`;
+    text = `${a} ${b} ${roger ? C.WORD_R_SP : ''}${tx}${kind} ${section}`;
   } else if (i3 === C.I3_N3 && n3 === C.N3_TELEMETRY) {
-    text = C.TELEMETRY_BITS.map(n => r.get(n).toString(16).toUpperCase().padStart(C.TELEMETRY_GROUP, '0')).join('').replace(/^0+/, '');
+    text = C.TELEMETRY_BITS.map(n => r.get(n).toString(C.HEX_BASE).toUpperCase().padStart(C.TELEMETRY_GROUP, '0')).join('').replace(/^0+/, '');
   } else if (i3 === C.I3_N3 && n3 === C.N3_WSPR) text = unpackWspr(bits, r, calls, add);
   else if (i3 === C.I3_STANDARD || i3 === C.I3_STANDARD_P) {
-    const ends = i3 === C.I3_STANDARD ? '/R' : '/P', words = [];
+    const ends = i3 === C.I3_STANDARD ? C.SUFFIX_R : C.SUFFIX_P, words = [];
     for (let i = 0; i < 2; i++) {
       const n = r.get(C.CALL_BITS), affix = r.get(1);
       let call = i === 0 && isMine(n - C.TOKENS, C.HASH22) ? `<${myCall}>` : unpackCall(n, calls);
       if (!call) return null;
-      if (i === 0) call = call.replace(/^CQ_/, 'CQ ');
-      if (!isHashed(call) && !/^(?:DE|CQ)(?: |$)/.test(call)) {
+      if (i === 0 && call.startsWith(C.WORD_CQ_MOD)) call = C.WORD_CQ_SP + call.slice(C.WORD_CQ_MOD.length);
+      if (!isHashed(call) && call !== C.WORD_DE && !isCq(call)) {
         if (affix) call += ends;
         add(call);
       }
       words.push(call);
     }
-    const roger = r.get(1), end = r.get(C.GRID4_BITS), cq = /^CQ(?: |$)/.test(words[0]);
+    const roger = r.get(1), end = r.get(C.GRID4_BITS), cq = isCq(words[0]);
     if (end <= C.MAX_GRID4) {
       const grid = unpackGrid4(end);
       if (!grid || (cq && roger)) return null;
-      words.push(...roger ? ['R', grid] : [grid]);
+      words.push(...roger ? [C.WORD_R, grid] : [grid]);
     } else {
       let n = end - C.MAX_GRID4;
       if (cq && n >= C.REPORT_RRR) return null;
       if (n >= C.REPORT_FIRST) {
         n -= C.REPORT_OFFSET;
         if (n > C.REPORT_MAX) n -= C.REPORT_WRAP;
-        words.push((roger ? 'R' : '') + report(n));
-      } else if (n !== C.REPORT_BLANK) words.push({[C.REPORT_RRR]: 'RRR', [C.REPORT_RR73]: 'RR73', [C.REPORT_73]: '73'}[n]);
+        words.push((roger ? C.WORD_R : '') + report(n));
+      } else if (n !== C.REPORT_BLANK) words.push({[C.REPORT_RRR]: C.WORD_RRR, [C.REPORT_RR73]: C.WORD_RR73, [C.REPORT_73]: C.WORD_73}[n]);
     }
     text = words.join(' ');
   } else if (i3 === C.I3_RTTY) {
-    const thanks = r.get(1), a = call28(), b = call28(), roger = r.get(1), rst = C.RTTY_REPORT_BASE + 10*r.get(C.RTTY_REPORT_BITS);
+    const thanks = r.get(1), a = call28(), b = call28(), roger = r.get(1), rst = C.RTTY_REPORT_BASE + C.RTTY_REPORT_STEP*r.get(C.RTTY_REPORT_BITS);
     const n = r.get(C.RTTY_EXCH_BITS), state = STATES[n - C.RTTY_STATE_BASE - 1];
     if (!a || !b) return null;
-    text = `${thanks ? 'TU; ' : ''}${a} ${b}${roger ? ' R' : ''}`;
+    text = `${thanks ? C.WORD_TU_SP : ''}${a} ${b}${roger ? ` ${C.WORD_R}` : ''}`;
     if (state) text += ` ${rst} ${state}`;
-    else if (n >= 1 && n < C.RTTY_STATE_BASE) text += ` ${rst} ${String(n).padStart(4, '0')}`;
+    else if (n >= 1 && n < C.RTTY_STATE_BASE) text += ` ${rst} ${String(n).padStart(C.SERIAL_DIGITS, '0')}`;
   } else if (i3 === C.I3_NONSTANDARD) {
     const n12 = r.get(C.HASH12);
     let n = r.getBig(C.CALL58_BITS), full = '';
@@ -395,16 +393,16 @@ export function unpack(bits, calls, {learn = true, myCall = '', hisCall = ''} = 
     let other = calls.find(n12, C.HASH12);
     add(full);
     if (!flip && isMine(n12, C.HASH12) && (other === C.UNKNOWN_CALL || full === hisCall)) other = `<${myCall}>`;
-    if (cq) text = `CQ ${flip ? other : full}`;
+    if (cq) text = C.WORD_CQ_SP + (flip ? other : full);
     else text = (flip ? `${full} ${other}` : `${other} ${full}`) + C.NONSTD_ENDS[end];
   } else if (i3 === C.I3_EU_VHF) {
     const n12 = r.get(C.HASH12), n22 = r.get(C.HASH22), roger = r.get(1), rs = C.VHF_REPORT_BASE + r.get(C.VHF_REPORT_BITS);
     const serial = r.get(C.VHF_SERIAL_BITS), grid = r.get(C.GRID6_BITS);
     if (grid >= C.MAX_GRID6) return null;
     const a = isMine(n12, C.HASH12) ? `<${myCall}>` : calls.find(n12, C.HASH12);
-    text = `${a} ${calls.find(n22, C.HASH22)} ${roger ? 'R ' : ''}${rs}${String(serial).padStart(4, '0')} ${unpackGrid6(grid, C.SUBSQUARES)}`;
+    text = `${a} ${calls.find(n22, C.HASH22)} ${roger ? C.WORD_R_SP : ''}${rs}${String(serial).padStart(C.SERIAL_DIGITS, '0')} ${unpackGrid6(grid, C.SUBSQUARES)}`;
   }
-  if (text === null || text.startsWith('CQ <')) return null;
+  if (text === null || text.startsWith(C.BAD_CQ)) return null;
   return text.slice(0, C.MSG_LEN).trimEnd();
 }
 
@@ -423,11 +421,11 @@ function unpackWspr(bits, r, calls, add) {
   }
   let affix = r.get(C.WSPR_PREFIX_BITS), full;          // PJ4/K1ABC 37 or K1ABC/VE3 37
   if (!call) return null;
-  if (affix < C.WSPR_PREFIXES) full = `${affix.toString(ALNUM).toUpperCase()}/${call}`;
+  if (affix < C.WSPR_PREFIXES) full = `${affix.toString(C.ALNUM_BASE).toUpperCase()}/${call}`;
   else {
     affix -= C.WSPR_PREFIXES;
-    if (affix >= ALNUM*ALNUM*DIGITS) return null;
-    const text = affix < ALNUM*ALNUM ? affix.toString(ALNUM) : Math.floor(affix/DIGITS).toString(ALNUM).padStart(2, '0') + affix % DIGITS;
+    if (affix >= C.ALNUM_BASE*C.ALNUM_BASE*C.DIGIT_BASE) return null;
+    const text = affix < C.ALNUM_BASE*C.ALNUM_BASE ? affix.toString(C.ALNUM_BASE) : Math.floor(affix/C.DIGIT_BASE).toString(C.ALNUM_BASE).padStart(C.WSPR_SUFFIX_2_LEN, '0') + affix % C.DIGIT_BASE;
     full = `${call}/${text.toUpperCase()}`;
   }
   add(full);

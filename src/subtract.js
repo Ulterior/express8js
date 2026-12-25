@@ -10,7 +10,7 @@
 // lines between. With cos^2(pi j/N) = 1/2 + 1/2 cos(2 pi j/N) it is a combination of three
 // window sums (of y, y cos and y sin, y = x c*), and each comes from sums over blocks of 16
 // samples as the difference of two running totals.
-import {BAND_ABOVE, BAND_BELOW, BAUD, FILTER_BLOCKS, FILTER_LEN, GFSK_BT, PHASE_BLOCK, PULSE_FLAT, RAMP_FRACTION, SAMPLE_RATE,
+import {BAND_ABOVE, BAND_BELOW, BAUD, ERF_FRACTIONS, ERF_PRECISION, ERF_SERIES_END, FILTER_BLOCKS, FILTER_LEN, GFSK_BT, PHASE_BLOCK, PULSE_FLAT, RAMP_FRACTION, SAMPLE_RATE,
   SIGNAL_SAMPLES, SLOT_SAMPLES, SUB_BLOCK, SUB_BLOCKS, SYMBOLS, SYMBOL_SAMPLES, TONES, TRIALS, TRIAL_FFT, TRIAL_FFT_FIX,
   TRIAL_STEP, TWO_PI} from './constants.js';
 import {FFT} from './fft.js';
@@ -19,16 +19,16 @@ import {FFT} from './fft.js';
 export function erf(x) {
   const z = Math.abs(x);
   let result;
-  if (z < 2.5) {                           // power series
+  if (z < ERF_SERIES_END) {                // power series
     let term = z, sum = z;
-    for (let n = 1; Math.abs(term) > 1e-17*sum; n++) {
+    for (let n = 1; Math.abs(term) > ERF_PRECISION*sum; n++) {
       term *= -z*z/n;
       sum += term/(2*n + 1);
     }
     result = 2/Math.sqrt(Math.PI)*sum;
   } else {                                 // continued fraction
     let f = 0;
-    for (let n = 60; n > 0; n--) f = n/2/(z + f);
+    for (let n = ERF_FRACTIONS; n > 0; n--) f = n/2/(z + f);
     result = 1 - Math.exp(-z*z)/((z + f)*Math.sqrt(Math.PI));
   }
   return x < 0 ? -result : result;

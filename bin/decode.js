@@ -2,7 +2,7 @@
 // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
 // decode.js -- command-line decoder: a WAV file of 15 s in, one line per message out.
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
-import {DEPTH_FAST, EXIT_BAD_INPUT, EXIT_OK, EXIT_USAGE, MAX_RESULTS, SAMPLE_RATE, SLOT_SAMPLES} from '../src/constants.js';
+import * as C from '../src/constants.js';
 import {Decoder, readWav, spectrogramPng, drawSpectrogram, SPECTROGRAM_DEFAULTS} from '../src/index.js';
 
 const USAGE = 'usage: express8js-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--refine-fix]';
@@ -17,24 +17,25 @@ function fixed(x, decimals) {
 
 /** settings of the spectrogram from the environment */
 function pictureSettings(env) {
-  const names = {low: 'FMIN', high: 'FMAX', darkest: 'MIN', brightest: 'MAX', rowPixels: 'ROWPX', evenOut: 'FLATTIME', boxes: 'BOX',
-    labels: 'LABELS', ruler: 'RULER', syncCurve: 'SYNC', syncMax: 'SYNCMAX', syncHeight: 'SYNCH'}, settings = {};
+  const names = {low: C.ENV_SPEC_FMIN, high: C.ENV_SPEC_FMAX, darkest: C.ENV_SPEC_MIN, brightest: C.ENV_SPEC_MAX, rowPixels: C.ENV_SPEC_ROWPX,
+    evenOut: C.ENV_SPEC_FLATTIME, boxes: C.ENV_SPEC_BOX, labels: C.ENV_SPEC_LABELS, ruler: C.ENV_SPEC_RULER, syncCurve: C.ENV_SPEC_SYNC,
+    syncMax: C.ENV_SPEC_SYNCMAX, syncHeight: C.ENV_SPEC_SYNCH}, settings = {}, marks = env[C.ENV_SPEC_MARKS];
   for (const [setting, name] of Object.entries(names)) {
-    const value = env[`FT8_SPEC_${name}`];
+    const value = env[name];
     if (value === undefined) continue;
     const number = Number.parseFloat(value) || 0;
     settings[setting] = typeof SPECTROGRAM_DEFAULTS[setting] === 'boolean' ? Math.trunc(number) !== 0 : number;
   }
-  if (env.FT8_SPEC_MARKS !== undefined && Math.trunc(Number.parseFloat(env.FT8_SPEC_MARKS) || 0) === 0) settings.boxes = settings.labels = false;
+  if (marks !== undefined && Math.trunc(Number.parseFloat(marks) || 0) === 0) settings.boxes = settings.labels = false;
   return settings;
 }
 
 function writePicture(file, samples, messages, sync, env) {
   const settings = pictureSettings(env), png = spectrogramPng(samples, messages, sync, settings);
   if (!png) return;
-  if (env.FT8_SPEC_DEBUG) {
+  if (env[C.ENV_SPEC_DEBUG]) {
     const {levels} = drawSpectrogram(samples, messages, sync, settings);
-    writeFileSync(env.FT8_SPEC_DEBUG, levels.map(({freq, noise, mean, max}, x) =>
+    writeFileSync(env[C.ENV_SPEC_DEBUG], levels.map(({freq, noise, mean, max}, x) =>
       `${x} ${freq.toFixed(2)} ${[noise, mean, max].map(v => v.toPrecision(4)).join(' ')}\n`).join(''));
   }
   writeFileSync(file, png);
@@ -45,59 +46,59 @@ function main(args, env) {
   const begin = performance.now(), words = [];
   let picture = null, refineFix = false;
   for (const arg of args) {
-    if (arg === '--refine-fix') refineFix = true;
-    else if (arg === '--png') picture = '';
-    else if (arg.startsWith('--png=')) picture = arg.slice('--png='.length);
-    else if (/^-./.test(arg)) {
+    if (arg === C.OPT_REFINE_FIX) refineFix = true;
+    else if (arg === C.OPT_PNG) picture = '';
+    else if (arg.startsWith(C.OPT_PNG_FILE)) picture = arg.slice(C.OPT_PNG_FILE.length);
+    else if (arg.startsWith(C.OPT_SHORT) && arg !== C.STD_STREAM) {
       console.error(`unknown option ${arg}\n${USAGE}`);
-      return EXIT_USAGE;
+      return C.EXIT_USAGE;
     } else words.push(arg);
   }
-  picture = env.FT8_SPECTROGRAM ?? picture;
-  const [file, depth = String(DEPTH_FAST), callFile] = words;
+  picture = env[C.ENV_SPECTROGRAM] ?? picture;
+  const [file, depth = String(C.DEPTH_FAST), callFile] = words;
   if (!file) {
     console.error(USAGE);
-    return EXIT_USAGE;
+    return C.EXIT_USAGE;
   }
-  if (!/^[123]$/.test(depth)) {
+  if (!C.DEPTH_FORM.test(depth)) {
     console.error(`depth must be 1, 2 or 3, not ${depth}\n${USAGE}`);
-    return EXIT_USAGE;
+    return C.EXIT_USAGE;
   }
 
   let samples;
   try {
     const wav = readWav(readFileSync(file));
-    if (wav.rate !== SAMPLE_RATE) throw new Error(`expected ${SAMPLE_RATE} Hz, got ${wav.rate}`);
-    samples = wav.samples.subarray(0, SLOT_SAMPLES);
+    if (wav.rate !== C.SAMPLE_RATE) throw new Error(`expected ${C.SAMPLE_RATE} Hz, got ${wav.rate}`);
+    samples = wav.samples.subarray(0, C.SLOT_SAMPLES);
   } catch (error) {
     console.error(error.code ? `cannot open ${file}` : error.message);
-    return EXIT_BAD_INPUT;
+    return C.EXIT_BAD_INPUT;
   }
 
   const decoder = new Decoder();
-  if (callFile && existsSync(callFile)) decoder.calls.load(readFileSync(callFile, 'latin1'));
-  const messages = decoder.decode(samples, {depth: Number(depth), refineFix}).slice(0, MAX_RESULTS);
+  if (callFile && existsSync(callFile)) decoder.calls.load(readFileSync(callFile, C.TEXT_CODING));
+  const messages = decoder.decode(samples, {depth: Number(depth), refineFix}).slice(0, C.MAX_RESULTS);
   const lines = messages.map((m, i) =>
-    [file, i, m.message, fixed(m.sync, 1), m.snr, fixed(m.dt, 1), fixed(m.freq, 1), m.ap, fixed(m.quality, 2)].join(', '));
-  console.log(['filename, index, message, sync, SNR, dr, freq, nap, qual', ...lines].join('\n'));
+    [file, i, m.message, fixed(m.sync, 1), m.snr, fixed(m.dt, 1), fixed(m.freq, 1), m.ap, fixed(m.quality, 2)].join(C.CSV_SEPARATOR));
+  console.log([C.CSV_HEADER, ...lines].join('\n'));
 
   if (callFile) {
     try {
-      writeFileSync(callFile, decoder.calls.toString(), 'latin1');
+      writeFileSync(callFile, decoder.calls.toString(), C.TEXT_CODING);
     } catch {
       console.error(`cannot write ${callFile}, callsigns not saved`);
     }
   }
   if (picture !== null) {
-    const name = picture || file.replace(/(.)\.wav$/i, '$1') + '.png';
+    const name = picture || file.replace(C.EXT_WAV_FORM, '$1') + C.EXT_PNG;
     try {
       writePicture(name, samples, messages, decoder.sync, env);
     } catch (error) {
       console.error(`spectrogram: cannot write ${error.path ?? name}`);
     }
   }
-  console.error(`elapsed ${((performance.now() - begin)/1000).toFixed(3)} s`);
-  return EXIT_OK;
+  console.error(`elapsed ${((performance.now() - begin)/C.MS_PER_S).toFixed(3)} s`);
+  return C.EXIT_OK;
 }
 
 process.exitCode = main(process.argv.slice(2), process.env);

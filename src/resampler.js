@@ -4,13 +4,13 @@
 // Each output sample is a weighted sum of the input samples around its time, with a sinc
 // function in a Kaiser window as weights. That also removes the frequencies that the lower of
 // the two rates cannot carry. The times repeat, so all weights are computed once.
-import {RESAMPLE_BETA, RESAMPLE_CROSSINGS, SAMPLE_RATE} from './constants.js';
+import {BESSEL_PRECISION, RESAMPLE_BETA, RESAMPLE_CROSSINGS, SAMPLE_RATE} from './constants.js';
 
 const gcd = (a, b) => b ? gcd(b, a % b) : a;
 /** modified Bessel function of order 0 */
 function bessel(x) {
   let sum = 1;
-  for (let k = 1, term = 1; term > 1e-12*sum; k++) sum += term *= (x/2/k)**2;
+  for (let k = 1, term = 1; term > BESSEL_PRECISION*sum; k++) sum += term *= (x/2/k)**2;
   return sum;
 }
 const sinc = x => x ? Math.sin(Math.PI*x)/(Math.PI*x) : 1;

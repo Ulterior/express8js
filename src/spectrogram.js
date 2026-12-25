@@ -11,29 +11,26 @@ const clamp = (v, low, high) => Math.min(Math.max(v, low), high);
 
 /** settings of the picture and their defaults */
 export const SPECTROGRAM_DEFAULTS = {
-  low: 0, high: 4000,                      // Hz
-  darkest: -8, brightest: 24,              // dB relative to the noise
-  rowPixels: 2,                            // height of each 0.04 s of time
+  low: C.LOW_FREQUENCY, high: C.HIGH_FREQUENCY,          // Hz
+  darkest: C.DARKEST_DB, brightest: C.BRIGHTEST_DB,      // dB relative to the noise
+  rowPixels: C.ROW_PIXELS,                 // height of each 0.04 s of time
   evenOut: false,                          // take out level changes over time
   boxes: true, labels: true, ruler: true, syncCurve: true,
-  syncMax: 6, syncHeight: 90,              // value at the top of the curve, and its height in pixels
+  syncMax: C.SYNC_MAXIMUM, syncHeight: C.SYNC_HEIGHT,     // value at the top of the curve, and its height in pixels
   noise: null                              // level of each column, instead of the one of this recording
 };
 
 // ---- palette ---------------------------------------------------------------------------
 
-// a gradient from navy over blue, grey and yellow to red: position, red, green, blue
-const GRADIENT = [[0, 0, 0, 36], [0.18, 8, 16, 150], [0.38, 22, 36, 210], [0.55, 70, 110, 205], [0.66, 170, 185, 190],
-  [0.76, 236, 232, 120], [0.86, 255, 224, 40], [0.94, 255, 150, 10], [1, 214, 26, 20]];
-const palette = new Uint8Array(3*C.PALETTE_SIZE);
+const palette = new Uint8Array(C.RGB*C.PALETTE_SIZE);
 for (let i = 0; i < C.GRADIENT_SIZE; i++) {
-  const t = i/(C.GRADIENT_SIZE - 1), k = clamp(GRADIENT.findIndex(point => t <= point[0]), 1, GRADIENT.length - 1);
-  const [t0, ...a] = GRADIENT[k - 1], [t1, ...b] = GRADIENT[k];
-  palette.set(a.map((v, j) => Math.floor(v + (t - t0)/(t1 - t0)*(b[j] - v) + 0.5)), 3*i);
+  const t = i/(C.GRADIENT_SIZE - 1), k = clamp(C.GRADIENT.findIndex(point => t <= point[0]), 1, C.GRADIENT.length - 1);
+  const [t0, ...a] = C.GRADIENT[k - 1], [t1, ...b] = C.GRADIENT[k];
+  palette.set(a.map((v, j) => Math.floor(v + (t - t0)/(t1 - t0)*(b[j] - v) + 0.5)), C.RGB*i);
 }
-for (const [colour, ...rgb] of [[C.COL_RULER, 0, 0, 0], [C.COL_TICK, 190, 190, 190], [C.COL_TEXT, 255, 255, 255],
-  [C.COL_TEXT_BACK, 12, 12, 28], [C.COL_BOX, 255, 0, 255], [C.COL_SYNC, 255, 255, 255], [C.COL_THRESHOLD, 140, 140, 150]]) {
-  palette.set(rgb, 3*colour);
+for (const [colour, rgb] of [[C.COL_RULER, C.RGB_RULER], [C.COL_TICK, C.RGB_TICK], [C.COL_TEXT, C.RGB_TEXT], [C.COL_TEXT_BACK, C.RGB_TEXT_BACK],
+  [C.COL_BOX, C.RGB_BOX], [C.COL_SYNC, C.RGB_SYNC], [C.COL_THRESHOLD, C.RGB_THRESHOLD]]) {
+  palette.set(rgb, C.RGB*colour);
 }
 
 // ---- drawing ---------------------------------------------------------------------------
@@ -84,7 +81,7 @@ function usedSamples(samples) {
   let first = 0, last = samples.length - 1;
   while (first < samples.length && samples[first] === 0) first++;
   while (last > first && samples[last] === 0) last--;
-  return last - first + 1 < 4*SPEC_FFT ? [0, samples.length - 1] : [first + SPEC_BINS, last - SPEC_BINS];
+  return last - first + 1 < C.MIN_FFTS*SPEC_FFT ? [0, samples.length - 1] : [first + SPEC_BINS, last - SPEC_BINS];
 }
 
 /** Draws a recording.
@@ -120,7 +117,7 @@ export function drawSpectrogram(samples, messages = [], sync = null, settings = 
 
   const span = set.brightest - set.darkest > 0 ? set.brightest - set.darkest : 1, db = new Float32Array(width);
   for (let r = 0; r < rows; r++) {
-    for (let x = 0; x < width; x++) db[x] = 10*Math.log10(Math.max(power[r*width + x], C.TINY_POWER)/noise[x]);
+    for (let x = 0; x < width; x++) db[x] = C.DB_PER_BEL*Math.log10(Math.max(power[r*width + x], C.TINY_POWER)/noise[x]);
     const offset = set.evenOut ? nth(db, width >> 1) + C.MEDIAN_DB : 0;
     for (let x = 0; x < width; x++) {
       const colour = Math.floor(clamp((db[x] - offset - set.darkest)/span, 0, 1)*(C.GRADIENT_SIZE - 1) + 0.5);
@@ -171,7 +168,7 @@ function drawMessages(picture, bottom, low, messages, set, rowAt, rowPixels) {
     if (left + size + 1 >= picture.width) left = picture.width - size - 2;
     if (left < 1) {
       left = 1;
-      if (size > picture.width - 3) shown = text.slice(0, Math.trunc((picture.width - 3)/C.GLYPH_ADVANCE));
+      if (size > picture.width - C.LABEL_EDGE) shown = text.slice(0, Math.trunc((picture.width - C.LABEL_EDGE)/C.GLYPH_ADVANCE));
     }
     picture.fill(left - 1, top - 1, left + shown.length*C.GLYPH_ADVANCE, Math.min(top + C.GLYPH_HEIGHT, bottom - 1), C.COL_TEXT_BACK);
     picture.text(left, top, shown, C.COL_TEXT);

@@ -2,16 +2,15 @@
 // callsigns.js -- the callsigns heard so far. FT8 sends some callsigns only as a hash
 // of 10, 12 or 22 bits, which is resolved with this table.
 import {CALL_LEN, WORD_LEN, MIN_CALL_LEN, HASH10, HASH12, HASH22, HASH_MULTIPLIER, HASH_CHARS,
-  HASH_FILE_HEADER, MAX_CALLS, UNKNOWN_CALL} from './constants.js';
+  HASH_FILE_HEADER, HASH_PRODUCT_BITS, MAX_CALLS, UNKNOWN_CALL} from './constants.js';
 
-const WORD_BITS = 64;
 const BASE = BigInt(HASH_CHARS.length);
 
 /** hash of a callsign, the given number of bits */
 export function hashCall(call, bits) {
   let n = 0n;
   for (const c of call.padEnd(CALL_LEN).slice(0, CALL_LEN)) n = BASE*n + BigInt(HASH_CHARS.indexOf(c));
-  return Number(BigInt.asUintN(WORD_BITS, HASH_MULTIPLIER*n) >> BigInt(WORD_BITS - bits));
+  return Number(BigInt.asUintN(HASH_PRODUCT_BITS, HASH_MULTIPLIER*n) >> BigInt(HASH_PRODUCT_BITS - bits));
 }
 
 const named = call => call ? `<${call}>` : UNKNOWN_CALL;

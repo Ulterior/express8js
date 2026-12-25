@@ -4,8 +4,7 @@
 // existing file is never overwritten.
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {parseArgs} from 'node:util';
-import {BASEBAND_FT8, BASEBAND_MIN, BASEBAND_MULTIFT8, EXIT_BAD_INPUT, EXIT_INPUT, EXIT_MESSAGE_COUNT, EXIT_NOT_POSSIBLE, EXIT_OK,
-  EXIT_OUTPUT, EXIT_USAGE, MSG_LEN, MULTIFT8_MAX_MESSAGES, RATE_HIGH, RATE_LOW, SPACING_DEFAULT} from '../src/constants.js';
+import * as C from '../src/constants.js';
 import {encode, MessageError, writeWav} from '../src/index.js';
 
 const USAGE = `usage: express8js-encode ft8       [options] <out.wav> <message>
@@ -24,15 +23,20 @@ examples:
 
 // every option: how it is given, what it means, and its default for each sub-command that has it
 const OPTIONS = {
-  help: {type: 'boolean', text: 'show help and exit immediately', ft8: false, multift8: false},
-  verbose: {short: 'v', type: 'boolean', text: 'enable verbose output', ft8: false, multift8: false},
-  'sample-rate': {short: 'r', type: 'string', arg: 'N', text: 'the sample rate of the output file', ft8: RATE_HIGH, multift8: RATE_HIGH},
-  baseband: {short: 'b', type: 'string', arg: 'F', text: 'the baseband freq of the signal in hertz', ft8: BASEBAND_FT8, multift8: BASEBAND_MULTIFT8},
-  speedup: {type: 'string', arg: 'N', text: 'speedup signal by factor', ft8: 1},
-  'single-channel': {short: 'c', type: 'boolean', text: 'create a single channel output file', multift8: false},
-  spacing: {type: 'string', arg: 'N', text: 'spacing between transmitted signals in Hz', multift8: SPACING_DEFAULT}
+  [C.OPT_HELP]: {type: 'boolean', text: 'show help and exit immediately', ft8: false, multift8: false},
+  [C.OPT_VERBOSE]: {short: 'v', type: 'boolean', text: 'enable verbose output', ft8: false, multift8: false},
+  [C.OPT_SAMPLE_RATE]: {short: 'r', type: 'string', arg: C.VALUE_NUMBER, text: 'the sample rate of the output file', ft8: C.RATE_HIGH,
+    multift8: C.RATE_HIGH},
+  [C.OPT_BASEBAND]: {short: 'b', type: 'string', arg: C.VALUE_REAL, text: 'the baseband freq of the signal in hertz', ft8: C.BASEBAND_FT8,
+    multift8: C.BASEBAND_MULTIFT8},
+  [C.OPT_SPEEDUP]: {type: 'string', arg: C.VALUE_NUMBER, text: 'speedup signal by factor', ft8: C.SPEEDUP_DEFAULT},
+  [C.OPT_SINGLE_CHANNEL]: {short: 'c', type: 'boolean', text: 'create a single channel output file', multift8: false},
+  [C.OPT_SPACING]: {type: 'string', arg: C.VALUE_NUMBER, text: 'spacing between transmitted signals in Hz', multift8: C.SPACING_DEFAULT}
 };
-const LAST_WORD = {ft8: ['message', 'the message to transmit'], multift8: ['source-file-name', 'the path to the source file, - for stdin']};
+const LAST_WORD = {
+  [C.CMD_FT8]: [C.ARG_MESSAGE, 'the message to transmit'],
+  [C.CMD_MULTIFT8]: [C.ARG_SOURCE, 'the path to the source file, - for stdin']
+};
 
 /** ends the program with a message and an exit code */
 class Stop extends Error {
@@ -45,10 +49,10 @@ class Stop extends Error {
 const optionsOf = command => Object.entries(OPTIONS).filter(([, option]) => command in option);
 function help(command) {
   const [name, text] = LAST_WORD[command];
-  return `usage: express8js-encode ${command} [OPTION]... <output-file-name> <${name}>\n\nwith parameters
- <output-file-name> the path to the output file, - for stdout\n <${name}> ${text}\nwhere OPTION is zero or more of\n`
+  return `usage: express8js-encode ${command} [OPTION]... <${C.ARG_OUTPUT}> <${name}>\n\nwith parameters
+ <${C.ARG_OUTPUT}> the path to the output file, - for stdout\n <${name}> ${text}\nwhere OPTION is zero or more of\n`
     + optionsOf(command).map(([option, {short, arg, text: meaning, [command]: value}]) =>
-      ` ${short ? `-${short}, ` : ''}--${option}${arg ? ` ${arg}` : ''} ${meaning} [default: ${value}]`).join('\n');
+      ` ${short ? `${C.OPT_SHORT}${short}, ` : ''}${C.OPT_LONG}${option}${arg ? ` ${arg}` : ''} ${meaning} [default: ${value}]`).join('\n');
 }
 
 function parse(command, args) {
@@ -57,39 +61,42 @@ function parse(command, args) {
   try {
     parsed = parseArgs({args, options, allowPositionals: true});
   } catch (error) {
-    throw new Stop(EXIT_BAD_INPUT, error.message);
+    throw new Stop(C.EXIT_BAD_INPUT, error.message);
   }
   const values = Object.fromEntries(optionsOf(command).map(([name, option]) => [name, parsed.values[name] ?? option[command]]));
-  if (values.help) return {values};
+  if (values[C.OPT_HELP]) return {values};
   for (const [name, {arg}] of optionsOf(command)) {
     if (!arg) continue;
-    const pattern = arg === 'N' ? /^\d+$/ : /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
-    if (!pattern.test(values[name])) throw new Stop(EXIT_BAD_INPUT, `--${name} needs a ${arg === 'N' ? 'whole ' : ''}number, not ${values[name]}`);
+    const pattern = arg === C.VALUE_NUMBER ? C.NUMBER_FORM : C.REAL_FORM;
+    if (!pattern.test(values[name])) {
+      throw new Stop(C.EXIT_BAD_INPUT, `${C.OPT_LONG}${name} needs a ${arg === C.VALUE_NUMBER ? 'whole ' : ''}number, not ${values[name]}`);
+    }
     values[name] = Number(values[name]);
   }
-  const rate = values['sample-rate'], [output, ...words] = parsed.positionals;
-  if (rate !== RATE_LOW && rate !== RATE_HIGH) throw new Stop(EXIT_BAD_INPUT, `sample rate must be ${RATE_LOW} or ${RATE_HIGH}, not ${rate}`);
-  if (values.baseband < BASEBAND_MIN) throw new Stop(EXIT_BAD_INPUT, `baseband freq must be at least ${BASEBAND_MIN} Hz, not ${values.baseband} Hz`);
-  if (values.speedup === 0) throw new Stop(EXIT_BAD_INPUT, '--speedup must be at least 1');
-  if (!output || !words.length || (command === 'multift8' && words.length > 1)) {
-    throw new Stop(EXIT_BAD_INPUT, `${words.length > 1 ? 'too many' : 'not enough'} arguments\n${help(command)}`);
+  const rate = values[C.OPT_SAMPLE_RATE], [output, ...words] = parsed.positionals;
+  if (rate !== C.RATE_LOW && rate !== C.RATE_HIGH) throw new Stop(C.EXIT_BAD_INPUT, `sample rate must be ${C.RATE_LOW} or ${C.RATE_HIGH}, not ${rate}`);
+  const baseband = values[C.OPT_BASEBAND];
+  if (baseband < C.BASEBAND_MIN) throw new Stop(C.EXIT_BAD_INPUT, `baseband freq must be at least ${C.BASEBAND_MIN} Hz, not ${baseband} Hz`);
+  if (values[C.OPT_SPEEDUP] === 0) throw new Stop(C.EXIT_BAD_INPUT, `${C.OPT_LONG}${C.OPT_SPEEDUP} must be at least 1`);
+  if (!output || !words.length || (command === C.CMD_MULTIFT8 && words.length > 1)) {
+    throw new Stop(C.EXIT_BAD_INPUT, `${words.length > 1 ? 'too many' : 'not enough'} arguments\n${help(command)}`);
   }
-  if (output !== '-' && existsSync(output)) throw new Stop(EXIT_BAD_INPUT, `file ${output} already exists, not overwriting`);
+  if (output !== C.STD_STREAM && existsSync(output)) throw new Stop(C.EXIT_BAD_INPUT, `file ${output} already exists, not overwriting`);
   return {values, output, words};
 }
 
 function readMessages(file) {
   let text;
   try {
-    text = readFileSync(file === '-' ? 0 : file, 'latin1');
+    text = readFileSync(file === C.STD_STREAM ? C.STDIN : file, C.TEXT_CODING);
   } catch (error) {
-    throw new Stop(EXIT_INPUT, `cannot read ${file}: ${error.message}`);
+    throw new Stop(C.EXIT_INPUT, `cannot read ${file}: ${error.message}`);
   }
-  const lines = text.split(/\r?\n/), long = lines.findIndex(line => line.length > MSG_LEN);
-  if (long >= 0) throw new Stop(EXIT_NOT_POSSIBLE, `line ${long + 1} is too long, a message has at most ${MSG_LEN} characters: ${lines[long]}`);
+  const lines = text.split(/\r?\n/), long = lines.findIndex(line => line.length > C.MSG_LEN);
+  if (long >= 0) throw new Stop(C.EXIT_NOT_POSSIBLE, `line ${long + 1} is too long, a message has at most ${C.MSG_LEN} characters: ${lines[long]}`);
   const messages = lines.filter(line => line);
-  if (!messages.length) throw new Stop(EXIT_MESSAGE_COUNT, `${file} has no messages`);
-  if (messages.length > MULTIFT8_MAX_MESSAGES) throw new Stop(EXIT_MESSAGE_COUNT, `${file} has more than ${MULTIFT8_MAX_MESSAGES} messages`);
+  if (!messages.length) throw new Stop(C.EXIT_MESSAGE_COUNT, `${file} has no messages`);
+  if (messages.length > C.MULTIFT8_MAX_MESSAGES) throw new Stop(C.EXIT_MESSAGE_COUNT, `${file} has more than ${C.MULTIFT8_MAX_MESSAGES} messages`);
   return messages;
 }
 
@@ -98,41 +105,41 @@ const mix = signals => signals[0].map((_, i) => signals.reduce((sum, signal) => 
 
 function writeOutput(file, data) {
   try {
-    if (file === '-') writeFileSync(1, data);
+    if (file === C.STD_STREAM) writeFileSync(C.STDOUT, data);
     else writeFileSync(file, data, {flag: 'wx'});
   } catch (error) {
-    throw new Stop(EXIT_OUTPUT, `cannot write ${file}: ${error.message}`);
+    throw new Stop(C.EXIT_OUTPUT, `cannot write ${file}: ${error.message}`);
   }
 }
 
 function main([command, ...args]) {
-  if (command === '-h' || command === '--help') {
+  if (command === C.OPT_HELP_SHORT || command === C.OPT_HELP_LONG) {
     console.log(USAGE);
     return;
   }
-  if (!(command in LAST_WORD)) throw new Stop(EXIT_USAGE, `${command ? `unknown sub-command '${command}'\n\n` : ''}${USAGE}`);
+  if (!(command in LAST_WORD)) throw new Stop(C.EXIT_USAGE, `${command ? `unknown sub-command '${command}'\n\n` : ''}${USAGE}`);
   const {values, output, words} = parse(command, args);
-  if (values.help) {
+  if (values[C.OPT_HELP]) {
     console.log(help(command));
     return;
   }
-  const log = values.verbose ? console.error : () => {}, rate = values['sample-rate'];
-  const messages = command === 'ft8' ? [words.join(' ')] : readMessages(words[0]);
+  const log = values[C.OPT_VERBOSE] ? console.error : () => {}, rate = values[C.OPT_SAMPLE_RATE];
+  const messages = command === C.CMD_FT8 ? [words.join(' ')] : readMessages(words[0]);
   let signals = messages.map((message, i) => {
-    const freq = values.baseband + i*(values.spacing ?? 0);
+    const freq = values[C.OPT_BASEBAND] + i*(values[C.OPT_SPACING] ?? 0);
     log(`encoding message #${i + 1} at ${freq.toFixed(1)} Hz: ${message}`);
     return encode(message, {freq, rate});
   });
-  if (values['single-channel']) signals = [mix(signals)];
-  writeOutput(output, writeWav(signals, rate*(values.speedup ?? 1)));
-  if (output !== '-') log(`file ${output} written successfully`);
+  if (values[C.OPT_SINGLE_CHANNEL]) signals = [mix(signals)];
+  writeOutput(output, writeWav(signals, rate*(values[C.OPT_SPEEDUP] ?? C.SPEEDUP_DEFAULT)));
+  if (output !== C.STD_STREAM) log(`file ${output} written successfully`);
 }
 
 try {
   main(process.argv.slice(2));
-  process.exitCode = EXIT_OK;
+  process.exitCode = C.EXIT_OK;
 } catch (error) {
   if (!(error instanceof Stop) && !(error instanceof MessageError)) throw error;
   console.error(error.message);
-  process.exitCode = error instanceof Stop ? error.code : EXIT_NOT_POSSIBLE;
+  process.exitCode = error instanceof Stop ? error.code : C.EXIT_NOT_POSSIBLE;
 }

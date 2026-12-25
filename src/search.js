@@ -4,7 +4,7 @@
 // Costas arrays of a signal.
 import {BASE_SPECTRA, COSTAS, COSTAS_LEN, COSTAS_STEP, DUP_FREQ, DUP_TIME, MAX_CANDIDATES, MAX_PRE_CANDIDATES, NUTTALL,
   QSO_NEAR, SPEC_BINS, SPEC_DF, SPEC_FFT, SPEC_SCALE, SPEC_STEP, SAMPLE_RATE, SYMBOL_SAMPLES, SYMBOL_STEPS, SYNC_LAG_MAX,
-  SYNC_LAG_NEAR, SYNC_LAG_START, SYNC_PERCENTILE, SYNC_SPECTRA, TWO_PI, WINDOW_SCALE} from './constants.js';
+  SYNC_LAG_NEAR, SYNC_LAG_START, SYNC_PAD, SYNC_PAD_END, SYNC_PERCENTILE, SYNC_SPECTRA, TWO_PI, WINDOW_SCALE} from './constants.js';
 import {PowerSpectrum} from './fft.js';
 import {noiseBaseline} from './baseline.js';
 
@@ -19,8 +19,8 @@ const ARRAY_STEP = SYMBOL_STEPS*COSTAS_STEP;            // spectra from one Cost
 // Spectra are kept by bin, one row per bin. The rows have zeros at both ends for lags
 // that run off the recording.
 const FIRST = -SYNC_LAG_MAX + SYNC_LAG_START - 1;       // spectrum of the first symbol at the first lag
-const PAD = 56;                            // at least -FIRST
-const ROW = PAD + SYNC_SPECTRA + 20;
+const PAD = SYNC_PAD;                      // at least -FIRST
+const ROW = PAD + SYNC_SPECTRA + SYNC_PAD_END;
 const TONE_SPAN = SYMBOL_STEPS*COSTAS_LEN;
 
 export class Search {

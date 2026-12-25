@@ -14,6 +14,10 @@ const LOST_MS = 250;                       // sound that is this much out of pla
 const EARLY_MS = 20;                       // sound that comes this much before a slot belongs to it
 const SLOTS_KEPT = 40;                     // in the list of messages
 const CALLS_KEY = 'express8js-calls', THEME_KEY = 'express8js-theme';
+const TICK_HZ = 100, TICK_LABEL_HZ = 500, TICK_LENGTH = 3, TICK_LABEL_LENGTH = 6, RULER_TEXT_Y = 9, RULER_UNIT_WIDTH = 18;
+const LABEL_STEP = 23, LABEL_HEIGHT = 19, LABEL_PAD = 7, LABEL_ARROW = 5, LABEL_ROUND = 5, LABEL_GAP = 2;
+const RULER_FONT = '11px ui-monospace, Consolas, monospace', LABEL_FONT = '12px system-ui, sans-serif';
+const BLACK = '#000', WHITE = '#fff', BOX_COLOUR = '#ff00ff', TICK_COLOUR = '#808080', TICK_LABEL_COLOUR = '#d0d0d0', LABEL_COLOUR = 'rgba(0, 0, 0, .85)';
 
 const $ = id => document.getElementById(id);
 const canvas = $('canvas'), context = canvas.getContext('2d');
@@ -143,7 +147,7 @@ function draw() {
   const ruler = $('ruler').checked;
   canvas.width = WIDTH;
   canvas.height = HEIGHT + (ruler ? RULER_HEIGHT : 0);
-  context.fillStyle = '#000';
+  context.fillStyle = BLACK;
   context.fillRect(0, 0, canvas.width, canvas.height);
   if (shown?.picture) {
     putPicture(shown.picture);
@@ -152,10 +156,10 @@ function draw() {
   }
   if (live?.picture) {                     // what was received so far covers the slot before
     const now = rowAt(live.picture.start) + live.picture.height;
-    context.fillStyle = '#000';
+    context.fillStyle = BLACK;
     context.fillRect(0, 0, WIDTH, now);
     putPicture(live.picture);
-    context.fillStyle = '#ffffff';
+    context.fillStyle = WHITE;
     context.fillRect(0, now, WIDTH, 1);
   }
   if (ruler) drawRuler();
@@ -166,24 +170,24 @@ function showLive(data) {
 }
 
 function drawRuler() {
-  context.fillStyle = '#000';
+  context.fillStyle = BLACK;
   context.fillRect(0, HEIGHT, WIDTH, RULER_HEIGHT);
-  context.font = '11px ui-monospace, Consolas, monospace';
+  context.font = RULER_FONT;
   context.textBaseline = 'top';
-  for (let hz = 0; hz < BAND_HIGH; hz += 100) {
-    const x = Math.round(hz/BIN_HZ), labelled = hz % 500 === 0;
-    context.fillStyle = labelled ? '#d0d0d0' : '#808080';
-    context.fillRect(x, HEIGHT, 1, labelled ? 6 : 3);
-    if (labelled) context.fillText(String(hz), hz ? x - context.measureText(String(hz)).width/2 : 1, HEIGHT + 9);
+  for (let hz = 0; hz < BAND_HIGH; hz += TICK_HZ) {
+    const x = Math.round(hz/BIN_HZ), labelled = hz % TICK_LABEL_HZ === 0;
+    context.fillStyle = labelled ? TICK_LABEL_COLOUR : TICK_COLOUR;
+    context.fillRect(x, HEIGHT, 1, labelled ? TICK_LABEL_LENGTH : TICK_LENGTH);
+    if (labelled) context.fillText(String(hz), hz ? x - context.measureText(String(hz)).width/2 : 1, HEIGHT + RULER_TEXT_Y);
   }
-  context.fillText('Hz', WIDTH - 18, HEIGHT + 9);
+  context.fillText('Hz', WIDTH - RULER_UNIT_WIDTH, HEIGHT + RULER_TEXT_Y);
 }
 
 /** where a message is in the picture */
 const placeOf = ({freq, dt}) => ({x: Math.round(freq/BIN_HZ), y: Math.max(rowAt(dt + LEAD_SECONDS), 0)});
 
 function drawBoxes(messages) {
-  context.strokeStyle = '#ff00ff';
+  context.strokeStyle = BOX_COLOUR;
   for (const message of messages) {
     const {x, y} = placeOf(message), bottom = Math.min(y + rowAt(SIGNAL_SECONDS), HEIGHT - 1);
     if (x < WIDTH) context.strokeRect(x - 0.5, y + 0.5, SIGNAL_HZ/BIN_HZ + 1, bottom - y - 1);
@@ -193,24 +197,24 @@ function drawBoxes(messages) {
 /** A label next to each box, with a small arrow to it. Labels go down like a ladder, so that
  * they do not cover each other. */
 function drawLabels(messages) {
-  const STEP = 23, TALL = 19, PAD = 7, ARROW = 5;
-  context.font = '12px system-ui, sans-serif';
+  const STEP = LABEL_STEP, TALL = LABEL_HEIGHT, PAD = LABEL_PAD, ARROW = LABEL_ARROW;
+  context.font = LABEL_FONT;
   context.textBaseline = 'middle';
   let next = TALL/2 + 1;
   messages.forEach((message, index) => {
     const place = placeOf(message), y = Math.max(place.y, next), text = `${index}  ${message.message}`;
     if (place.x >= WIDTH || y + TALL/2 > HEIGHT) return;
     next = y + STEP;
-    const wide = context.measureText(text).width + 2*PAD, right = place.x + SIGNAL_HZ/BIN_HZ + 2 + ARROW;
-    const flip = right + wide > WIDTH, x = flip ? place.x - 2 - ARROW - wide : right, tip = flip ? x + wide : x;
-    context.fillStyle = 'rgba(0, 0, 0, .85)';
+    const wide = context.measureText(text).width + 2*PAD, right = place.x + SIGNAL_HZ/BIN_HZ + LABEL_GAP + ARROW;
+    const flip = right + wide > WIDTH, x = flip ? place.x - LABEL_GAP - ARROW - wide : right, tip = flip ? x + wide : x;
+    context.fillStyle = LABEL_COLOUR;
     context.beginPath();
-    context.roundRect(x, y - TALL/2, wide, TALL, 5);
+    context.roundRect(x, y - TALL/2, wide, TALL, LABEL_ROUND);
     context.moveTo(tip, y - ARROW);
     context.lineTo(tip + (flip ? ARROW : -ARROW), y);
     context.lineTo(tip, y + ARROW);
     context.fill();
-    context.fillStyle = '#fff';
+    context.fillStyle = WHITE;
     context.fillText(text, x + PAD, y + 0.5);
   });
 }
