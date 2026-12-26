@@ -29,6 +29,9 @@ it no longer [misses strong signals](#why-strong-signals-were-missed).
 1.2.2 improves the two pages: the country of every station, a list of bands, and the picture as soon as a slot is complete, before the
 messages. The decoder is the same as in 1.2.0.
 
+1.2.3 shows the messages of the last slot in two columns, with their numbers in the picture, and also shows and decodes slots of which only a
+part was received. The decoder is still the same.
+
 **Also new in 1.2: [`browser/kiwi-sdr-skimmer`](#live-from-a-kiwisdr)**, a page that decodes live from a KiwiSDR. The page for sound
 inputs and recordings has moved to [`browser/decoder`](#sound-inputs-and-recordings).
 

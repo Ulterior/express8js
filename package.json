@@ -1,6 +1,6 @@
 {
   "name": "express8js",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "FT8 decoder and encoder in plain JavaScript",
   "keywords": [
     "ft8",
