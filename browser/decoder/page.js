@@ -3,7 +3,8 @@
 // decodes it slot by slot. ../common.js has the rest.
 'use strict';
 
-const LATE_SECONDS = 1;                    // a slot is not decoded if more than this is missing at its start
+const LEAST_SECONDS = 0.5;                 // of sound; a slot with less of it is left out
+const FLUSH_MS = 1000;                     // a slot whose sound has stopped is shown this long after its end
 const LOST_MS = 250;                       // sound that is this much out of place has gaps
 const EARLY_MS = 20;                       // sound that comes this much before a slot belongs to it
 
@@ -41,10 +42,10 @@ async function openRecording(name, data) {
 
 /** Puts sound that arrives in pieces into slots of 15 s by the clock of the computer. */
 class SlotRecorder {
-  #complete; #samples = null; #slot = 0; #from = 0; #at = 0;     // position in the slot
+  #complete; #samples = null; #slot = 0; #filled = 0; #at = 0;     // samples in the slot, and position
   #count = 0; #zero = Infinity; #zeroBefore = Infinity;            // samples so far, and the time of the first one
 
-  /** complete(slot, samples): called for each slot whose start was not missed */
+  /** complete(slot, samples): called at the end of each slot, also if a part of it is missing; that part is silent */
   constructor(complete) { this.#complete = complete; }
 
   /** what was received of the current slot: {slot, samples} */
@@ -64,21 +65,28 @@ class SlotRecorder {
       const count = Math.min(samples.length - i, SLOT_SAMPLES - this.#at);
       this.#samples.set(samples.subarray(i, i + count), this.#at);
       this.#at += count;
+      this.#filled += count;
       i += count;
-      if (this.#at === SLOT_SAMPLES) {
-        if (this.#from <= LATE_SECONDS*RATE) this.#complete(this.#slot, this.#samples);
-        this.#samples = null;
-      }
+      if (this.#at === SLOT_SAMPLES) this.#finish();
     }
+  }
+
+  /** closes a slot that is over although its sound has stopped */
+  look(now) { if (this.#samples && now > this.#slot + SLOT_MS + FLUSH_MS) this.#finish(); }
+
+  #finish() {
+    if (this.#filled >= LEAST_SECONDS*RATE) this.#complete(this.#slot, this.#samples);
+    this.#samples = null;
   }
 
   /** starts to record at a time, or goes on there after a gap */
   #begin(time) {
     const slot = Math.floor((time + EARLY_MS)/SLOT_MS)*SLOT_MS;
-    if (!this.#samples || slot !== this.#slot) {
+    if (this.#samples && slot !== this.#slot) this.#finish();
+    if (!this.#samples) {
       this.#samples = new Float32Array(SLOT_SAMPLES);
       this.#slot = slot;
-      this.#from = Math.max(Math.round((time - slot)*SAMPLES_PER_MS), 0);
+      this.#filled = 0;
       this.#zeroBefore = this.#zero;
       this.#zero = Infinity;
     }
@@ -149,7 +157,8 @@ async function startListening() {
     // the browser only runs what leads to the loudspeaker
     new MediaStreamAudioSourceNode(audio, {mediaStream: stream}).connect(pieces).connect(silent).connect(audio.destination);
     for (const track of stream.getAudioTracks()) track.onended = () => { stopListening(); setStatus('The sound has ended'); };
-    receiver = {stream, audio, timer: setInterval(() => showReceived(recorder.current), STATUS_MS)};
+    receiver = {stream, audio, timer: setInterval(() => { recorder.look(Date.now()); showReceived(recorder.current); }, STATUS_MS)};
+    clearPicture();
     $('listen').textContent = 'Stop';
     $('listen').classList.add('on');
     if (source === 'mic') listDevices();

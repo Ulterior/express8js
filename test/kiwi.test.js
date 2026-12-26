@@ -62,7 +62,8 @@ test('sound goes into slots at its own time', () => {
     world.ms += PIECE_MS;
     socket.onmessage(audio(Int16Array.from({length: PIECE}, () => count++ % 30000)));
   }
-  assert.deepEqual(slots.map(({slot}) => slot), [START + 5000, START + 20000]);
+  assert.deepEqual(slots.map(({slot}) => slot), [START - 10000, START + 5000, START + 20000]);
+  assert.equal(slots.shift().coverage.toFixed(2), '0.33');       // the slot in which it began
   slots.forEach(({samples, coverage, level, receiver}, i) => {
     assert.equal(coverage, 1);
     assert.equal(Math.round(level), -80);
@@ -71,6 +72,21 @@ test('sound goes into slots at its own time', () => {
   });
   source.setDelay('a:8073', 1);            // the slot being received moves, too
   assert.equal(source.current.samples[0], (36*RATE) % 30000);
+  source.stop();
+});
+
+test('a slot of which only a part was received', () => {
+  const world = load(), slots = [], source = new world.KiwiSource([], {onSlot: slot => slots.push(slot), onState() {}});
+  world.ms = 5000 + 10000;                 // 10 s after the beginning of a slot
+  source.start({freq: 14074, centre: 1500, width: 2400, first: world.parseReceiver('a')});
+  login(world.sockets[0]);
+  for (let i = 0; i < 6*1000/PIECE_MS; i++) { world.ms += PIECE_MS; world.sockets[0].onmessage(audio(new Int16Array(PIECE).fill(1))); }
+  assert.equal(slots.length, 1);
+  const [{slot, samples, coverage}] = slots;
+  assert.equal(slot, START + 5000);
+  assert.ok(Math.abs(coverage - 1/3) < 0.01);
+  assert.equal(samples[9*RATE], 0);
+  assert.equal(samples[11*RATE], 1);
   source.stop();
 });
 
@@ -117,4 +133,5 @@ test('the delay of a receiver', () => {
   assert.equal(delays.add('a', 1, [{dt: 0}, {dt: 0.05}]), null);
   assert.equal(delays.add('b', 0, []), null);
   assert.equal(delays.add('b', 0, []), 2.5);
+  for (let i = 0; i < 3; i++) assert.equal(delays.add('c', 0, [], 0.3), null);       // too little of the slot to tell
 });

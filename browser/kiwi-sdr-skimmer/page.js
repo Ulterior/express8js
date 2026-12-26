@@ -38,10 +38,12 @@ function onDecoded({slot, messages}) {
   const about = slots.get(slot);
   if (!about) return;
   const {receiver: {label}, station, coverage, level, delay} = about;
-  $('messages').querySelector('.slot td').textContent += `  ${station}`;
-  if (isWanted(slot)) $('info').textContent += `, ${label}, ${decibels(level)}${coverage < 0.995 ? `, ${Math.round(100*coverage)}% of the slot received` : ''}`
-    + `${Math.abs(delay) > KIWI.SLIP_S ? `, sound ${Math.abs(delay).toFixed(1)} s ${delay > 0 ? 'late' : 'early'}, corrected` : ''}`;
-  const better = delays.add(label, delay, messages);
+  if (isWanted(slot)) {
+    $('listed').textContent += `  ${station}`;
+    $('info').textContent += `, ${label}, ${decibels(level)}${coverage < 0.995 ? `, ${Math.round(100*coverage)}% of the slot received` : ''}`
+      + `${Math.abs(delay) > KIWI.SLIP_S ? `, sound ${Math.abs(delay).toFixed(1)} s ${delay > 0 ? 'late' : 'early'}, corrected` : ''}`;
+  }
+  const better = delays.add(label, delay, messages, coverage);
   if (better !== null) source.setDelay(label, better);
 }
 
@@ -51,14 +53,7 @@ function onState({state, text, error}) {
   if (state !== 'receiving') setStatus(error || !problem ? text : `${text} (${problem})`, error);
   showReceiver();
   const station = stationOf(source.receiver.label, source.freq);
-  if (station !== pictured) { pictured = station; clearPicture(); }
-}
-
-/** so that nobody takes the picture of one station for that of the next */
-function clearPicture() {
-  shown = null;
-  draw();
-  $('info').textContent = 'The picture comes when a whole slot of 15 s has been received.';
+  if (station !== pictured) { pictured = station; clearPicture(); }      // nobody should take it for a picture of the new one
 }
 
 const showStation = () => setStatus(`${source.receiver.label} · ${source.freq} kHz · ${decibels(source.level)}`);
@@ -85,6 +80,7 @@ function start(first) {
     return;
   }
   problem = '';
+  pictured = '';                           // so that the old picture goes, also for the same station
   try {
     source.start({freq, centre, width, first});
   } catch (error) {

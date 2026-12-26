@@ -39,7 +39,8 @@ const KIWI = {
   DRIFT_S: 0.010, GAP_S: 1, WINDOW_MS: 3000,
   SLIP_S: 0.2,                             // within a slot, corrections up to this wait for the next one
   FLUSH_S: 3,                              // a slot is closed this long after its end
-  COVER_MIN: 0.75,                         // part of a slot that has to be there
+  LEAST_S: 0.5,                            // of sound; a slot with less of it is left out
+  COVER_MIN: 0.75,                         // a slot with less than this part of it does not count as one without messages
   DELAY_MAX: 5, DELAY_MESSAGES: 5, DELAY_KEEP: 50, DELAY_STEP: 0.1,      // s, and messages
   DELAY_EMPTY: 2, DELAY_GUESS: 2.5,        // after so many slots without a message try this: the decoder finds nothing later
   TAG: 3, HEADER: 7, METER: 5,             // bytes: "SND" or "MSG"; flags, number and S-meter; where the S-meter is
@@ -73,7 +74,8 @@ const parseReceiverList = text => text.split('\n').map(line => line.trim()).filt
 
 /** One receiver at a time, as a series of slots.
  *   receivers: to go to when one fails, or when there is no address
- *   onSlot({slot, samples, coverage, level, delay, receiver})   slot: its start in ms; samples: an Int16Array
+ *   onSlot({slot, samples, coverage, level, delay, receiver})   slot: its start in ms; samples: an Int16Array, silent where
+ *     nothing was received; coverage: the part that was, 0 to 1
  *   onState({state, receiver, text, error})   state: 'waiting', 'connecting', 'receiving' or 'stopped' */
 class KiwiSource {
   #receivers; #onSlot; #onState;
@@ -128,7 +130,7 @@ class KiwiSource {
   next(receiver = null) {
     if (!this.running) return;
     this.#disconnect();
-    this.#closeSlot();
+    this.#slot = null;
     this.#redirects = 0;
     const before = this.#now?.label;
     if (receiver) this.#use(receiver);
@@ -191,7 +193,7 @@ class KiwiSource {
       this.#connect();
       return;
     }
-    this.#closeSlot();
+    this.#slot = null;
     this.#redirects = 0;
     let wait = KIWI.MOVE_ON_MS, text = `${label}: ${why}`;
     if (!this.#pick()) {
@@ -210,7 +212,7 @@ class KiwiSource {
     else {
       const text = `${this.#now.label} sends us to ${receiver.label}`;
       this.#disconnect();
-      this.#closeSlot();
+      this.#slot = null;
       this.#use(receiver);
       this.#retryAt = performance.now() + KIWI.REDIRECT_MS;
       this.#tell('waiting', text);
@@ -342,8 +344,8 @@ class KiwiSource {
     if (!s) return;
     this.#slot = null;
     this.#closed = s.number;
+    if (s.placed < KIWI.LEAST_S*KIWI.RATE) return;
     const coverage = Math.min(s.placed/KIWI.SLOT_SAMPLES, 1);
-    if (coverage < KIWI.COVER_MIN) return;
     this.#onSlot({slot: s.number*KIWI.SLOT_SECONDS*1000, samples: s.samples, coverage, level: s.levels/s.pieces, delay: this.#delay, receiver: this.#now});
   }
 
@@ -396,11 +398,11 @@ function decodeText(text) { try { return decodeURIComponent(text); } catch { ret
 class DelayFinder {
   #label = null; #late = []; #empty = 0;
 
-  /** messages of a slot of the receiver, whose audio was corrected by delay. Returns the new delay in s, or null to keep it. */
-  add(label, delay, messages) {
+  /** messages of a slot of the receiver, whose audio was corrected by delay; coverage: how much of the slot was there. Returns the new delay in s, or null to keep it. */
+  add(label, delay, messages, coverage = 1) {
     if (label !== this.#label) { this.#label = label; this.#late = []; this.#empty = 0; }
     this.#late = [...this.#late, ...messages.map(({dt}) => delay + dt)].slice(-KIWI.DELAY_KEEP);
-    this.#empty = messages.length ? 0 : this.#empty + 1;
+    if (messages.length) this.#empty = 0; else if (coverage >= KIWI.COVER_MIN) this.#empty++;
     if (this.#late.length < KIWI.DELAY_MESSAGES) {
       if (this.#empty < KIWI.DELAY_EMPTY) return null;
       this.#empty = 0;

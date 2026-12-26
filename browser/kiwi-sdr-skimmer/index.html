@@ -12,7 +12,7 @@
   <main>
     <section class="picture" aria-label="Spectrogram">
       <div class="slotbar"><div id="progress"></div><div class="end" title="end of the transmission, 13.1 s"></div></div>
-      <canvas id="canvas"></canvas>
+      <div class="screen"><canvas id="canvas"></canvas><p id="notice" role="status" hidden></p></div>
       <p id="info">Enter a frequency and press Start.</p>
     </section>
 
@@ -48,10 +48,8 @@
       </div>
       <p id="status" role="status">Ready</p>
       <div class="messages">
-        <table>
-          <thead><tr><th>dB</th><th>DT</th><th>Hz</th><th>Message</th><th title="of the station that sends the message">Country</th></tr></thead>
-          <tbody id="messages"><tr><td colspan="5" class="empty">No messages yet</td></tr></tbody>
-        </table>
+        <h2><span id="listed">No messages yet</span><span title="of each message: strength, time offset in s, and frequency">dB · DT · Hz</span></h2>
+        <ol id="messages"></ol>
       </div>
       <footer>
         Your browser connects to the receiver and decodes by itself; no other server is used.

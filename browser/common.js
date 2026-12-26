@@ -1,6 +1,6 @@
 // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
 // common.js -- what the pages in this folder share: the worker that decodes, the picture of a slot, and the list of
-// messages with the countries. A page has its own script after this one, with three functions:
+// its messages with the countries. A page has its own script after this one, with three functions:
 //   isReceiving()   is sound coming in? Only then the clock and the bar of the slot run.
 //   isWanted(slot)   does the picture of this slot still belong on the page?
 //   onDecoded({slot, messages, time, callCount})   called after a slot was decoded and shown
@@ -12,7 +12,6 @@ const ROW_SECONDS = 0.04, ROW_PIXELS = 2, BIN_HZ = 3.125;
 const WIDTH = BAND_HIGH/BIN_HZ, HEIGHT = SLOT_SECONDS/ROW_SECONDS*ROW_PIXELS, RULER_HEIGHT = 24;
 const SIGNAL_HZ = 50, SIGNAL_SECONDS = 12.64, LEAD_SECONDS = 0.5;       // a signal starts 0.5 s into the slot
 const TICK_MS = 100, STATUS_MS = 500;      // between two changes of the clock, and of the status line
-const SLOTS_KEPT = 40, COLUMNS = 5;        // in the list of messages
 const CALLS_KEY = 'express8js-calls', THEME_KEY = 'express8js-theme';
 const TICK_HZ = 100, TICK_LABEL_HZ = 500, TICK_LENGTH = 3, TICK_LABEL_LENGTH = 6, RULER_TEXT_Y = 9, RULER_UNIT_WIDTH = 18;
 const LABEL_STEP = 23, LABEL_HEIGHT = 19, LABEL_PAD = 7, LABEL_ARROW = 5, LABEL_ROUND = 5, LABEL_GAP = 2;
@@ -80,22 +79,27 @@ function requestDecode(slot, samples) {
 worker.onmessage = ({data}) => {
   const wanted = isWanted(data.slot);
   if (!data.messages && !data.error) {     // the picture alone; the messages come later
-    if (wanted) show({...data, messages: []}, `${nameOf(data.slot)}: decoding…`);
+    if (wanted) show({...data, messages: [], decoding: true}, nameOf(data.slot));
     return;
   }
   decoding--;
-  if (data.error) { setStatus(data.error, true); return; }
+  if (data.error) {
+    if (wanted && shown) shown.decoding = false;
+    setStatus(data.error, true);
+    return;
+  }
   store.set('sessionStorage', CALLS_KEY, data.calls);
   const count = data.messages.length;
   if (wanted) show(data, `${nameOf(data.slot)}: ${count} message${count === 1 ? '' : 's'} in ${(data.time/1000).toFixed(2)} s, `
     + `${data.callCount} callsign${data.callCount === 1 ? '' : 's'} known`);
-  list(data);
+  if (wanted) list(data);
   onDecoded(data);
 };
 
 function show(data, info) {
   shown = data;
   draw();
+  showNotice();
   $('info').textContent = info;
 }
 
@@ -109,7 +113,7 @@ const nameOf = slot => typeof slot === 'number' ? `${new Date(slot).toISOString(
 
 // ---- the picture ---------------------------------------------------------------------------
 
-let shown = null;                          // the slot in the picture: {slot, picture, messages}
+let shown = null;                          // the slot in the picture: {slot, picture, messages, decoding}
 
 const rowAt = seconds => Math.round(seconds/ROW_SECONDS)*ROW_PIXELS;
 
@@ -125,6 +129,14 @@ function putPicture({width, height, pixels, palette, start}) {
   context.putImageData(image, 0, rowAt(start));
 }
 
+/** nothing to show until the next slot ends */
+function clearPicture() {
+  shown = null;
+  draw();
+  showNotice();
+  $('info').textContent = 'The picture comes at the end of the slot.';
+}
+
 function draw() {
   const ruler = $('ruler').checked;
   canvas.width = WIDTH;
@@ -138,6 +150,14 @@ function draw() {
   }
   if (ruler) drawRuler();
 }
+
+/** in the middle of the picture: what the page is waiting for */
+function showNotice() {
+  const text = shown?.decoding ? 'Decoding…' : !shown && isReceiving() ? 'Waiting for data…' : '';
+  $('notice').hidden = !text;
+  $('notice').textContent = text;
+}
+
 function drawRuler() {
   context.fillStyle = BLACK;
   context.fillRect(0, HEIGHT, WIDTH, RULER_HEIGHT);
@@ -190,27 +210,21 @@ function drawLabels(messages) {
 
 // ---- the list of messages --------------------------------------------------------------------
 
-/** adds the messages of a slot at the top */
+/** Shows the messages of a slot in place of those before. The numbers are the ones in the picture. */
 function list({slot, messages}) {
-  const body = $('messages'), cell = (row, text) => { row.insertCell().textContent = text; };
-  body.querySelector('.empty')?.closest('tr').remove();
-  const title = document.createElement('tr'), name = title.insertCell();
-  title.className = 'slot';
-  name.colSpan = COLUMNS;
-  name.textContent = `${nameOf(slot)}${messages.length ? '' : ' – no messages'}`;
-  const rows = messages.map(({snr, dt, freq, message}) => {
-    const row = document.createElement('tr');
-    if (message.startsWith('CQ ')) row.className = 'cq';
-    cell(row, String(snr));
-    cell(row, dt.toFixed(1));
-    cell(row, freq.toFixed(0));
-    cell(row, message);
-    cell(row, findCountry(countries, senderOf(message)));
-    return row;
-  });
-  body.prepend(title, ...rows);
-  const titles = body.querySelectorAll('.slot');
-  if (titles.length > SLOTS_KEPT) while (titles[SLOTS_KEPT].isConnected) body.lastElementChild.remove();
+  $('listed').textContent = `${nameOf(slot)}${messages.length ? '' : ' – no messages'}`;
+  $('messages').replaceChildren(...messages.map(({snr, dt, freq, message}, index) => {
+    const item = document.createElement('li');
+    if (message.startsWith('CQ ')) item.className = 'cq';
+    const parts = {number: index, snr, dt: dt.toFixed(1), freq: freq.toFixed(0), text: message, country: findCountry(countries, senderOf(message))};
+    for (const [name, value] of Object.entries(parts)) {
+      const part = document.createElement('span');
+      part.className = name;
+      part.textContent = value;
+      item.append(part);
+    }
+    return item;
+  }));
 }
 
 // ---- clock, colours and marks --------------------------------------------------------------------
@@ -225,5 +239,6 @@ setInterval(() => {
   const now = Date.now(), on = isReceiving();
   $('clock').textContent = on ? new Date(now).toISOString().slice(11, 19) : '';
   $('progress').style.width = on ? `${now % SLOT_MS/SLOT_MS*100}%` : 0;
+  showNotice();
 }, TICK_MS);
 draw();

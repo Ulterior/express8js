@@ -218,16 +218,17 @@ parentPort.on('message', samples => parentPort.postMessage(decoder.decode(sample
 The [release](https://github.com/Ulterior/express8js/releases) and this repository have two pages in the folder `browser`. Keep the
 folder together: both use the files next to them.
 
-Both show the country of the station that sends each message, from [cty.dat](https://www.country-files.com) by Jim Reisert AD1C. When
-there is a newer `cty.dat`, `node tools/country_list.mjs cty.dat` in this repository makes the list `browser/country_list.js` again.
+Both show the messages of the last slot, with the numbers they have in the picture. The country is that of the station that sends the
+message, from [cty.dat](https://www.country-files.com) by Jim Reisert AD1C. When there is a newer `cty.dat`, `node tools/country_list.mjs cty.dat` in this repository makes the list `browser/country_list.js` again.
 
 ### Live from a KiwiSDR
 
-![The KiwiSDR page: the last slot, and the messages of the last few](browser/kiwi-sdr-skimmer/screenshot.png)
+![The KiwiSDR page: the last slot and its messages](browser/kiwi-sdr-skimmer/screenshot.png)
 
 `browser/kiwi-sdr-skimmer/index.html` decodes live from a [KiwiSDR](http://kiwisdr.com), a receiver that its owner shares on the
 internet. It needs no radio, no sound card and no server: the browser connects to the receiver by itself. Double-click the file, choose a
-band or enter a frequency in kHz, and press *Start*. The picture of a slot comes as soon as all of it was received, and the messages when it is decoded.
+band or enter a frequency in kHz, and press *Start*. The picture comes at the end of each slot, also if a part of the slot was not received, and
+the messages when it is decoded.
 
 - **Receiver:** give an address, or leave it empty for any of the 849 in the list. While it runs, the list shows the one in use,
   and you can pick another one there. *Next* takes one at random. If a receiver is full, wants a password or stops, the page goes on to another one.
