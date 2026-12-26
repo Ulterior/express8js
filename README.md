@@ -329,8 +329,8 @@ Synthetic signals at depth 2, each decoded with and without the option:
 | Next to a strong signal | 65.2% | 79.2% | – |
 | Busy band | 69.1% | 75.3% | – |
 
-- In the 54 test recordings it finds 41 more messages at depth 2 and 35 more at depth 3, and loses
-  none.
+- In the 54 test recordings it finds 42 more messages at depth 2 and loses 1. At depth 3 it finds 35
+  more and loses none.
 - It works at depth 2 and 3. If you give no depth, the program uses depth 2.
 - It can lose a signal that the normal decoder finds, but that is rare: of 37,244 synthetic signals
   it gained 4,085 and lost 36.
