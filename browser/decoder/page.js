@@ -8,6 +8,7 @@ const LOST_MS = 250;                       // sound that is this much out of pla
 const EARLY_MS = 20;                       // sound that comes this much before a slot belongs to it
 
 const isReceiving = () => receiver !== null;
+const isWanted = () => true;
 function onDecoded({messages}) {
   if (!receiver) setStatus(messages.length ? 'Done' : 'No messages found. A recording has to start at second 0, 15, 30 or 45 of a minute.');
 }

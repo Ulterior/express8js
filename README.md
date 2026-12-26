@@ -221,7 +221,7 @@ folder together: both use the files next to them.
 
 `browser/kiwi-sdr-skimmer/index.html` decodes live from a [KiwiSDR](http://kiwisdr.com), a receiver that its owner shares on the
 internet. It needs no radio, no sound card and no server: the browser connects to the receiver by itself. Double-click the file, choose a
-band or enter a frequency in kHz, and press *Start*. The picture and the messages of a slot come when all of it was received.
+band or enter a frequency in kHz, and press *Start*. The picture of a slot comes as soon as all of it was received, and the messages when it is decoded.
 
 - **Receiver:** give an address, or leave it empty for any of the 849 in the list. While it runs, the list shows the one in use,
   and you can pick another one there. *Next* takes one at random. If a receiver is full, wants a password or stops, the page goes on to another one.

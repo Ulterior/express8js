@@ -1,7 +1,8 @@
 // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
 // common.js -- what the pages in this folder share: the worker that decodes, the picture of a slot, and the list of
-// messages. A page has its own script after this one, with two functions:
+// messages. A page has its own script after this one, with three functions:
 //   isReceiving()   is sound coming in? Only then the clock and the bar of the slot run.
+//   isWanted(slot)   does the picture of this slot still belong on the page?
 //   onDecoded({slot, messages, time, callCount})   called after a slot was decoded and shown
 'use strict';
 
@@ -36,25 +37,26 @@ function setStatus(text, error = false) {
 /** Runs in the worker. Messages to it:
  *   {type: 'calls', text}                     callsigns from an earlier visit
  *   {type: 'decode', slot, samples, options, settings}   options for the decoder
- * It answers to 'decode' with {slot, picture, messages, time, calls, callCount}, or {slot, error}. */
+ * It answers to 'decode' twice: at once with {slot, picture}, and when it has decoded the slot with {slot, picture, messages, time,
+ * calls, callCount}, or {slot, error}. */
 function workerMain(express8js) {
   const decoder = new express8js.Decoder();
 
+  function answer(result) {
+    if (result.picture) delete result.picture.levels;
+    self.postMessage(result, result.picture ? [result.picture.pixels.buffer] : []);
+  }
+
   self.onmessage = ({data: {type, slot, samples, options, settings, text}}) => {
     if (type === 'calls') { decoder.calls.load(text); return; }
-    const answer = {slot};
     try {
-      const begin = performance.now();
-      answer.messages = decoder.decode(samples, options);
-      answer.time = performance.now() - begin;
-      answer.picture = express8js.drawSpectrogram(samples, [], decoder.sync, settings);
-      answer.calls = decoder.calls.toString();
-      answer.callCount = decoder.calls.size;
+      answer({slot, picture: express8js.drawSpectrogram(samples, [], null, settings)});
+      const begin = performance.now(), messages = decoder.decode(samples, options), time = performance.now() - begin;
+      answer({slot, picture: express8js.drawSpectrogram(samples, [], decoder.sync, settings), messages, time,
+        calls: decoder.calls.toString(), callCount: decoder.calls.size});
     } catch (error) {
-      answer.error = error.message;
+      answer({slot, error: error.message});
     }
-    if (answer.picture) delete answer.picture.levels;
-    self.postMessage(answer, answer.picture ? [answer.picture.pixels.buffer] : []);
   };
 }
 /** A script made of text. This way the page also works from a folder, without a server. */
@@ -74,17 +76,27 @@ function requestDecode(slot, samples) {
 }
 
 worker.onmessage = ({data}) => {
+  const wanted = isWanted(data.slot);
+  if (!data.messages && !data.error) {     // the picture alone; the messages come later
+    if (wanted) show({...data, messages: []}, `${nameOf(data.slot)}: decoding…`);
+    return;
+  }
   decoding--;
   if (data.error) { setStatus(data.error, true); return; }
   store.set('sessionStorage', CALLS_KEY, data.calls);
   const count = data.messages.length;
-  $('info').textContent = `${nameOf(data.slot)}: ${count} message${count === 1 ? '' : 's'} in ${(data.time/1000).toFixed(2)} s, `
-    + `${data.callCount} callsign${data.callCount === 1 ? '' : 's'} known`;
-  shown = data;
-  draw();
+  if (wanted) show(data, `${nameOf(data.slot)}: ${count} message${count === 1 ? '' : 's'} in ${(data.time/1000).toFixed(2)} s, `
+    + `${data.callCount} callsign${data.callCount === 1 ? '' : 's'} known`);
   list(data);
   onDecoded(data);
 };
+
+function show(data, info) {
+  shown = data;
+  draw();
+  $('info').textContent = info;
+}
+
 worker.onerror = event => setStatus(`The decoder has stopped: ${event.message}`, true);
 {
   const calls = store.get('sessionStorage', CALLS_KEY);
@@ -95,7 +107,7 @@ const nameOf = slot => typeof slot === 'number' ? `${new Date(slot).toISOString(
 
 // ---- the picture ---------------------------------------------------------------------------
 
-let shown = null;                          // the last decoded slot: {slot, picture, messages}
+let shown = null;                          // the slot in the picture: {slot, picture, messages}
 
 const rowAt = seconds => Math.round(seconds/ROW_SECONDS)*ROW_PIXELS;
 

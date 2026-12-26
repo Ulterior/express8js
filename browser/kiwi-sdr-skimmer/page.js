@@ -22,6 +22,7 @@ let pictured = '';                         // the station whose sound is in the 
 const source = new KiwiSource(receivers, {onSlot, onState});
 
 const isReceiving = () => source.running;
+const isWanted = slot => slots.get(slot)?.station === pictured;        // not if it comes from the station before
 const decibels = level => `${level.toFixed(0)} dBm`;
 
 const stationOf = (label, freq) => `${label}  ${freq} kHz`;
@@ -38,11 +39,10 @@ function onDecoded({slot, messages}) {
   if (!about) return;
   const {receiver: {label}, station, coverage, level, delay} = about;
   $('messages').querySelector('.slot td').textContent += `  ${station}`;
-  $('info').textContent += `, ${label}, ${decibels(level)}${coverage < 0.995 ? `, ${Math.round(100*coverage)}% of the slot received` : ''}`
+  if (isWanted(slot)) $('info').textContent += `, ${label}, ${decibels(level)}${coverage < 0.995 ? `, ${Math.round(100*coverage)}% of the slot received` : ''}`
     + `${Math.abs(delay) > KIWI.SLIP_S ? `, sound ${Math.abs(delay).toFixed(1)} s ${delay > 0 ? 'late' : 'early'}, corrected` : ''}`;
   const better = delays.add(label, delay, messages);
   if (better !== null) source.setDelay(label, better);
-  if (station !== pictured) clearPicture();                // it comes from the station before
 }
 
 function onState({state, text, error}) {
@@ -58,7 +58,7 @@ function onState({state, text, error}) {
 function clearPicture() {
   shown = null;
   draw();
-  $('info').textContent = 'The picture comes when a whole slot of 15 s has been received and decoded.';
+  $('info').textContent = 'The picture comes when a whole slot of 15 s has been received.';
 }
 
 const showStation = () => setStatus(`${source.receiver.label} · ${source.freq} kHz · ${decibels(source.level)}`);
