@@ -16,6 +16,7 @@ const receivers = SECURE ? secureOnes : [...secureOnes, ...parseReceiverList(KIW
 const delays = new DelayFinder();
 const slots = new Map();                   // what is known about the slots that are being decoded
 let problem = '';                          // why the last receiver failed
+let pictured = null;                       // the receiver whose sound is in the picture
 const source = new KiwiSource(receivers, {onSlot, onState});
 
 const isReceiving = () => source.running;
@@ -31,6 +32,7 @@ function onDecoded({slot, messages}) {
   const about = slots.get(slot);
   if (!about) return;
   const {receiver, coverage, level, delay} = about, {label} = receiver;
+  if (label !== source.receiver.label) clearPicture();     // it comes from the receiver before
   $('messages').querySelector('.slot td').textContent += `  ${label}`;
   $('info').textContent += `, ${label}, ${decibels(level)}${coverage < 0.995 ? `, ${Math.round(100*coverage)}% of the slot received` : ''}`
     + `${Math.abs(delay) > KIWI.SLIP_S ? `, sound ${Math.abs(delay).toFixed(1)} s ${delay > 0 ? 'late' : 'early'}, corrected` : ''}`;
@@ -43,7 +45,15 @@ function onState({state, text, error}) {
   else if (state === 'receiving') { problem = ''; showStation(); }
   if (state !== 'receiving') setStatus(error || !problem ? text : `${text} (${problem})`, error);
   showReceiver();
-  if (state !== 'receiving' && live) { live = null; draw(); }
+  if (source.receiver.label !== pictured) clearPicture();
+}
+
+/** so that nobody takes the picture of one receiver for that of the next */
+function clearPicture() {
+  pictured = source.receiver.label;
+  shown = live = null;
+  worker.postMessage({type: 'other'});
+  draw();
 }
 
 const showStation = () => setStatus(`${source.receiver.label} · ${source.freq} kHz · ${decibels(source.level)}`);

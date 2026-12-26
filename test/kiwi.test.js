@@ -90,6 +90,19 @@ test('goes on when a receiver fails', () => {
   assert.throws(() => source.start({freq: 5, centre: 1500, width: 2400}), /kHz/);
 });
 
+test('another receiver goes on in the same slot', () => {
+  const world = load(), source = new world.KiwiSource(world.parseReceiverList('a\nb'), {onSlot() {}, onState() {}});
+  source.start({freq: 7074, centre: 1500, width: 2400, first: world.parseReceiver('a')});
+  const hear = socket => { login(socket); for (let i = 0; i < 10; i++) { world.ms += PIECE_MS; socket.onmessage(audio(new Int16Array(PIECE).fill(1))); } };
+  hear(world.sockets[0]);
+  const {slot} = source.current;
+  source.next();
+  assert.equal(source.current, null);
+  hear(world.sockets[1]);
+  assert.equal(source.current.slot, slot);
+  source.stop();
+});
+
 test('without a port, the port of the KiwiSDR is tried as well', () => {
   const world = load(), source = new world.KiwiSource([], {onSlot() {}, onState() {}});
   source.start({freq: 7074, centre: 1500, width: 2400, first: world.parseReceiver('http://a')});

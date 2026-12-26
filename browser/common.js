@@ -35,6 +35,7 @@ function setStatus(text, error = false) {
 
 /** Runs in the worker. Messages to it:
  *   {type: 'calls', text}                     callsigns from an earlier visit
+ *   {type: 'other'}                           the sound comes from another receiver from now on
  *   {type: 'live', slot, samples, settings}   draw a slot that is not complete yet
  *   {type: 'decode', slot, samples, options, settings}   options for the decoder
  * It answers with {type, slot, picture} and, for 'decode', messages, time and calls. */
@@ -54,6 +55,7 @@ function workerMain(express8js) {
 
   self.onmessage = ({data: {type, slot, samples, options, settings, text}}) => {
     if (type === 'calls') { decoder.calls.load(text); return; }
+    if (type === 'other') { noise = null; return; }
     const answer = {type, slot};
     try {
       if (type === 'live') {

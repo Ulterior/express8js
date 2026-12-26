@@ -222,6 +222,7 @@ class KiwiSource {
     this.#offset = this.#rate = this.#step = this.#last = this.#level = 0;
     this.#range = KIWI.RANGE_KHZ;
     this.#anchor = null;
+    this.#closed = -1;                     // another receiver may go on in the same slot
     this.#connectAt = performance.now();
     this.#tell('connecting', `connecting to ${label}${this.#picked ? ', chosen at random' : ''}`);
     let socket;
