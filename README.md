@@ -20,6 +20,9 @@ it no longer [misses strong signals](#why-strong-signals-were-missed).
 | Depth 2, `--extra-deep` | 444 | 458 | 481 |
 | Depth 3, `--extra-deep` | 448 | 464 | 494 |
 
+1.2.1 fixes the connection to about half of the KiwiSDR receivers, those at `proxy.kiwisdr.com`, and makes the KiwiSDR page work on
+[GitHub Pages](#github-pages).
+
 **Also new in 1.2: [`browser/kiwi-sdr-skimmer`](#live-from-a-kiwisdr)**, a page that decodes live from a KiwiSDR. The page for sound
 inputs and recordings has moved to [`browser/decoder`](#sound-inputs-and-recordings).
 
@@ -217,13 +220,14 @@ folder together: both use the files next to them.
 internet. It needs no radio, no sound card and no server: the browser connects to the receiver by itself. Double-click the file, enter the
 frequency in kHz (FT8 on 20 m is 14074) and press *Start*.
 
-- **Receiver:** give an address, or leave it empty for any of the 823 in the list. While it runs, the list shows the one in use,
+- **Receiver:** give an address, or leave it empty for any of the 849 in the list. While it runs, the list shows the one in use,
   and you can pick another one there. *Next* takes one at random. If a receiver is full, wants a password or stops, the page goes on to another one.
 - **cf and bw:** centre and width of the passband in Hz.
 - **Late sound:** what a receiver and the network delay is found from the messages and corrected, after the first ones were decoded.
-- **The list** is `kiwi_receivers.js`, one address per line. The page remembers your settings.
-- **It does not work from a page with `https`**, such as GitHub Pages: browsers do not let those connect to receivers, which have only
-  `http`. Open it from a folder, or from a web server with `http`.
+- **The lists** are `kiwi_receivers.js`, and `kiwi_receivers_https.js` with the 36 receivers that have `https`; one address per line. The page
+  remembers your settings.
+- **On a page with `https`**, such as [GitHub Pages](#github-pages), it uses only the receivers with `https`, because browsers do not let
+  such a page connect to the others. Opened from a folder, or from a web server with `http`, it uses all of them.
 - The clock of the computer must be right to within about a second.
 
 The page was tested in Chromium with a stand-in for the receiver, which is where the picture comes from; it plays recordings. `kiwi.js` is
@@ -241,15 +245,20 @@ leaves the computer. It can use:
   the browser can play, and is taken to start on the slot boundary.
 
 Double-click the file to open it, or put it on a web server. With HTTP the browser allows the
-microphone and tab sound only on `localhost`; anywhere else use HTTPS. To host it with GitHub
-Pages, choose *Settings → Pages → Deploy from a branch*, `main`, `/ (root)`. The page is then at
-`https://<user>.github.io/express8js/browser/decoder/`.
+microphone and tab sound only on `localhost`; anywhere else use HTTPS.
 
 The clock of the computer must be right to within about a second. Sound that arrives late, as from
 a WebSDR, has the same effect as a clock that is fast. In the test recordings, a delay of up to
 1.5 s costs a few percent of the messages, 2 s a quarter, and 2.5 s nearly all.
 
 The page was tested in Chromium 158, but not in Firefox and Safari.
+
+### GitHub Pages
+
+Both pages work there. In your fork choose *Settings → Pages → Deploy from a branch*, `main`, `/ (root)`. They are then at
+
+- `https://<user>.github.io/express8js/browser/decoder/`
+- `https://<user>.github.io/express8js/browser/kiwi-sdr-skimmer/`
 
 ### In your own page
 

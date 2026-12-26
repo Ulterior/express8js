@@ -42,8 +42,12 @@ test('addresses of receivers', () => {
   assert.equal(label('https://kiwi.example.org'), 'https://kiwi.example.org:443');
   for (const wrong of ['', 'two words', 'http://', 'host:0', 'host:99999']) assert.equal(parseReceiver(wrong), null);
   assert.equal(parseReceiverList('# a comment\n\nhttp://a:8073\nb\n').length, 2);
-  const list = vm.runInNewContext(`${readFileSync(at(`${folder}kiwi_receivers.js`), 'utf8')}; KIWI_RECEIVERS`);
-  assert.equal(parseReceiverList(list).length, list.trim().split('\n').length);
+  assert.equal(label('http://abc.proxy.kiwisdr.com'), 'abc.proxy.kiwisdr.com:8073');       // port 80 only sends the browser there
+  for (const [file, name] of [['kiwi_receivers.js', 'KIWI_RECEIVERS'], ['kiwi_receivers_https.js', 'KIWI_RECEIVERS_HTTPS']]) {
+    const list = vm.runInNewContext(`${readFileSync(at(folder + file), 'utf8')}; ${name}`), found = parseReceiverList(list);
+    assert.equal(found.length, list.trim().split('\n').length);
+    assert.ok(name === 'KIWI_RECEIVERS' || found.every(({secure}) => secure));
+  }
 });
 
 test('sound goes into slots at its own time', () => {
@@ -84,6 +88,14 @@ test('goes on when a receiver fails', () => {
   assert.match(said.at(-1), /b:8073: no answer/);
   source.stop();
   assert.throws(() => source.start({freq: 5, centre: 1500, width: 2400}), /kHz/);
+});
+
+test('without a port, the port of the KiwiSDR is tried as well', () => {
+  const world = load(), source = new world.KiwiSource([], {onSlot() {}, onState() {}});
+  source.start({freq: 7074, centre: 1500, width: 2400, first: world.parseReceiver('http://a')});
+  world.sockets[0].onclose();
+  assert.deepEqual(world.sockets.map(({url}) => url.replace(/\d+\/SND/, '')), ['ws://a:80/', 'ws://a:8073/']);
+  source.stop();
 });
 
 test('the delay of a receiver', () => {

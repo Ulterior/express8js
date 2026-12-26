@@ -25,7 +25,7 @@
 'use strict';
 
 const KIWI = {
-  PORT: 8073, HTTP_PORT: 80, HTTPS_PORT: 443, RATE: 12000, SLOT_SECONDS: 15, SLOT_SAMPLES: 180000, USER: 'express8js',
+  PORT: 8073, HTTP_PORT: 80, HTTPS_PORT: 443, PROXY: '.proxy.kiwisdr.com', RATE: 12000, SLOT_SECONDS: 15, SLOT_SAMPLES: 180000, USER: 'express8js',
   RATE_SPREAD: 100,                        // samples/s; other rates than RATE are not supported
   RANGE_KHZ: 30000,                        // highest frequency of a receiver, if it does not tell
   FREQ_MIN: 100, FREQ_MAX: 32000,          // kHz
@@ -56,14 +56,16 @@ const ADPCM_STEP = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31,
   12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767], ADPCM_MOVE = [-1, -1, -1, -1, 2, 4, 6, 8];
 
 /** An address as in the browser, as {host, port, secure, label}, or null. With http:// and no port it means port 80; a bare
- * host the KiwiSDR's own port. What follows the port, as in links copied from a receiver's page, is ignored. */
+ * host the KiwiSDR's own port. What follows the port, as in links copied from a receiver's page, is ignored.
+ * The project's proxy answers on port 80 only to send the browser to the KiwiSDR's port, which a connection like ours cannot
+ * follow. guessed: no port was given, so the KiwiSDR's port may be the right one after all. */
 function parseReceiver(text) {
   const match = /^\s*(?:(http|https|ws|wss):\/\/)?([^\s:/?#]+)(?::(\d+))?(?:[/?#]\S*)?\s*$/i.exec(text);
   if (!match) return null;
   const scheme = match[1]?.toLowerCase(), secure = scheme === 'https' || scheme === 'wss';
-  const port = Number(match[3] ?? (secure ? KIWI.HTTPS_PORT : scheme ? KIWI.HTTP_PORT : KIWI.PORT));
+  const port = Number(match[3] ?? (secure ? KIWI.HTTPS_PORT : scheme && !match[2].toLowerCase().endsWith(KIWI.PROXY) ? KIWI.HTTP_PORT : KIWI.PORT));
   if (!(port > 0 && port <= 65535)) return null;
-  return {host: match[2], port, secure, label: `${secure ? 'https://' : ''}${match[2]}:${port}`};
+  return {host: match[2], port, secure, guessed: port === KIWI.HTTP_PORT && !match[3], label: `${secure ? 'https://' : ''}${match[2]}:${port}`};
 }
 /** the receivers of a list, one address per line; # starts a comment */
 const parseReceiverList = text => text.split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'))
@@ -180,10 +182,15 @@ class KiwiSource {
     return true;
   }
 
-  /** this receiver does not work: go on to the next one */
-  #failed(why) {
-    const label = this.#now.label;
+  /** this receiver does not work: go on to the next one. noConnection: it did not even answer */
+  #failed(why, noConnection = false) {
+    const {label, host, guessed} = this.#now;
     this.#disconnect();
+    if (noConnection && guessed) {
+      this.#now = parseReceiver(`${host}:${KIWI.PORT}`);
+      this.#connect();
+      return;
+    }
     this.#closeSlot();
     this.#redirects = 0;
     let wait = KIWI.MOVE_ON_MS, text = `${label}: ${why}`;
@@ -227,7 +234,10 @@ class KiwiSource {
     socket.binaryType = 'arraybuffer';
     socket.onopen = () => this.#send('SET auth t=kiwi p=');
     socket.onmessage = ({data}) => { if (socket === this.#socket) this.#receive(typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data)); };
-    socket.onclose = () => { if (socket === this.#socket) this.#failed(this.#state === 'connecting' ? 'no connection' : 'it closed the connection'); };
+    socket.onclose = () => {
+      if (socket !== this.#socket) return;
+      if (this.#state === 'connecting') this.#failed('no connection', true); else this.#failed('it closed the connection');
+    };
     this.#socket = socket;
   }
   #disconnect() {
@@ -242,7 +252,7 @@ class KiwiSource {
     const now = performance.now(), s = this.#slot;
     if (s && Date.now()/1000 > (s.number + 1)*KIWI.SLOT_SECONDS + this.#delay + KIWI.FLUSH_S) this.#closeSlot();
     if (this.#state === 'waiting') { if (now >= this.#retryAt) this.#connect(); }
-    else if (this.#state === 'connecting') { if (now - this.#connectAt > KIWI.CONNECT_MS) this.#failed('no answer'); }
+    else if (this.#state === 'connecting') { if (now - this.#connectAt > KIWI.CONNECT_MS) this.#failed('no answer', true); }
     else if (this.#state === 'receiving' && now - this.#audioAt > KIWI.STALL_MS) this.#failed(`no audio for ${KIWI.STALL_MS/1000} s`);
     else this.#keepAlive(now);
   }

@@ -9,7 +9,11 @@ const ANY = -1;                            // in the list of receivers: any of t
 const ANY_TEXT = 'random from the list';
 const INPUTS = ['freq', 'centre', 'width', 'address', 'depth'];
 
-const receivers = parseReceiverList(KIWI_RECEIVERS), delays = new DelayFinder();
+// a page with https may connect only to receivers with https
+const SECURE = location.protocol === 'https:';
+const secureOnes = parseReceiverList(KIWI_RECEIVERS_HTTPS), secureHosts = new Set(secureOnes.map(({host}) => host));
+const receivers = SECURE ? secureOnes : [...secureOnes, ...parseReceiverList(KIWI_RECEIVERS).filter(({host}) => !secureHosts.has(host))];
+const delays = new DelayFinder();
 const slots = new Map();                   // what is known about the slots that are being decoded
 let problem = '';                          // why the last receiver failed
 const source = new KiwiSource(receivers, {onSlot, onState});
@@ -44,10 +48,13 @@ function onState({state, text, error}) {
 
 const showStation = () => setStatus(`${source.receiver.label} · ${source.freq} kHz · ${decibels(source.level)}`);
 
+/** an address without http:// or https:// is taken as the page's own kind */
+const readAddress = text => parseReceiver(SECURE && !text.includes('://') && text.trim() ? `https://${text.trim()}` : text);
+
 /** the list shows the receiver in use */
 function showReceiver() {
   const list = $('receivers'), index = source.running ? receivers.findIndex(({label}) => label === source.receiver.label)
-    : receivers.findIndex(({label}) => label === parseReceiver($('address').value)?.label);
+    : receivers.findIndex(({label}) => label === readAddress($('address').value)?.label);
   list.options[0].textContent = source.running && index < 0 ? `${source.receiver.label} (not in the list)` : ANY_TEXT;
   if (document.activeElement !== list || source.running) list.value = String(index);
 }
@@ -55,8 +62,8 @@ function showReceiver() {
 function start(first) {
   const [freq, centre, width] = ['freq', 'centre', 'width'].map(id => $(id).valueAsNumber);
   if (Number.isNaN(freq)) { setStatus('Enter the dial frequency in kHz; FT8 on 20 m is 14074', true); $('freq').focus(); return; }
-  if (location.protocol === 'https:' && !first?.secure) {
-    setStatus('A page with https may not connect to receivers. Open it from your computer, or with http.', true);
+  if (SECURE && first && !first.secure) {
+    setStatus('This page has https, so it can only connect to receivers with https. Opened from a folder it can use all.', true);
     return;
   }
   problem = '';
@@ -98,7 +105,7 @@ function loadSettings() {
 
 $('listen').onclick = () => {
   if (source.running) { stop(); return; }
-  const text = $('address').value.trim(), first = text ? parseReceiver(text) : null;
+  const text = $('address').value.trim(), first = text ? readAddress(text) : null;
   if (text && !first) { setStatus(`"${text}" is not an address`, true); $('address').focus(); return; }
   start(first);
 };
@@ -114,6 +121,7 @@ for (const id of ['freq', 'centre', 'width']) $(id).onchange = () => { if (sourc
 $('depth').onchange = saveSettings;
 for (const id of ['freq', 'address']) $(id).onkeydown = ({key}) => { if (key === 'Enter' && !source.running) $('listen').click(); };
 
+if (SECURE) $('address').placeholder = 'https://host/ or empty: any from the list';
 $('receivers').append(new Option(ANY_TEXT, ANY), ...receivers.map(({label}, i) => new Option(label, i)));
 loadSettings();
 showReceiver();
