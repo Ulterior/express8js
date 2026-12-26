@@ -26,6 +26,9 @@ it no longer [misses strong signals](#why-strong-signals-were-missed).
 1.2.1 fixes the connection to about half of the KiwiSDR receivers, those at `proxy.kiwisdr.com`, and makes the KiwiSDR page work on
 [GitHub Pages](#github-pages).
 
+1.2.2 improves the two pages: the country of every station, a list of bands, and the picture as soon as a slot is complete, before the
+messages. The decoder is the same as in 1.2.0.
+
 **Also new in 1.2: [`browser/kiwi-sdr-skimmer`](#live-from-a-kiwisdr)**, a page that decodes live from a KiwiSDR. The page for sound
 inputs and recordings has moved to [`browser/decoder`](#sound-inputs-and-recordings).
 
@@ -216,7 +219,7 @@ The [release](https://github.com/Ulterior/express8js/releases) and this reposito
 folder together: both use the files next to them.
 
 Both show the country of the station that sends each message, from [cty.dat](https://www.country-files.com) by Jim Reisert AD1C. When
-there is a newer `cty.dat`, `node tools/country_list.mjs cty.dat` makes the list `browser/country_list.js` again.
+there is a newer `cty.dat`, `node tools/country_list.mjs cty.dat` in this repository makes the list `browser/country_list.js` again.
 
 ### Live from a KiwiSDR
 
