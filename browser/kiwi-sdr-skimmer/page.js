@@ -7,6 +7,8 @@ const SETTINGS_KEY = 'express8js-kiwi';
 const SLOTS_WAITING = 4;                   // no slot waits longer than this to be decoded
 const ANY = -1;                            // in the list of receivers: any of them
 const ANY_TEXT = 'random from the list';
+const BANDS = [['160 m', 1840], ['80 m', 3573], ['60 m', 5357], ['40 m', 7074], ['30 m', 10136], ['20 m', 14074], ['17 m', 18100], ['15 m', 21074],
+  ['12 m', 24915], ['10 m', 28074]];         // FT8 on each band, kHz
 const INPUTS = ['freq', 'centre', 'width', 'address', 'depth'];
 
 // a page with https may connect only to receivers with https
@@ -16,28 +18,31 @@ const receivers = SECURE ? secureOnes : [...secureOnes, ...parseReceiverList(KIW
 const delays = new DelayFinder();
 const slots = new Map();                   // what is known about the slots that are being decoded
 let problem = '';                          // why the last receiver failed
-let pictured = null;                       // the receiver whose sound is in the picture
+let pictured = '';                         // the station whose sound is in the picture
 const source = new KiwiSource(receivers, {onSlot, onState});
 
 const isReceiving = () => source.running;
 const decibels = level => `${level.toFixed(0)} dBm`;
 
+const stationOf = (label, freq) => `${label}  ${freq} kHz`;
+
 function onSlot({slot, samples, ...about}) {
+  const {receiver} = about;
   for (const old of slots.keys()) if (old < slot - SLOTS_WAITING*SLOT_MS) slots.delete(old);
-  slots.set(slot, about);
+  slots.set(slot, {...about, station: stationOf(receiver.label, source.freq)});
   requestDecode(slot, samples);
 }
 
 function onDecoded({slot, messages}) {
   const about = slots.get(slot);
   if (!about) return;
-  const {receiver, coverage, level, delay} = about, {label} = receiver;
-  if (label !== source.receiver.label) clearPicture();     // it comes from the receiver before
-  $('messages').querySelector('.slot td').textContent += `  ${label}`;
+  const {receiver: {label}, station, coverage, level, delay} = about;
+  $('messages').querySelector('.slot td').textContent += `  ${station}`;
   $('info').textContent += `, ${label}, ${decibels(level)}${coverage < 0.995 ? `, ${Math.round(100*coverage)}% of the slot received` : ''}`
     + `${Math.abs(delay) > KIWI.SLIP_S ? `, sound ${Math.abs(delay).toFixed(1)} s ${delay > 0 ? 'late' : 'early'}, corrected` : ''}`;
   const better = delays.add(label, delay, messages);
   if (better !== null) source.setDelay(label, better);
+  if (station !== pictured) clearPicture();                // it comes from the station before
 }
 
 function onState({state, text, error}) {
@@ -45,18 +50,21 @@ function onState({state, text, error}) {
   else if (state === 'receiving') { problem = ''; showStation(); }
   if (state !== 'receiving') setStatus(error || !problem ? text : `${text} (${problem})`, error);
   showReceiver();
-  if (source.receiver.label !== pictured) clearPicture();
+  const station = stationOf(source.receiver.label, source.freq);
+  if (station !== pictured) { pictured = station; clearPicture(); }
 }
 
-/** so that nobody takes the picture of one receiver for that of the next */
+/** so that nobody takes the picture of one station for that of the next */
 function clearPicture() {
-  pictured = source.receiver.label;
-  shown = live = null;
-  worker.postMessage({type: 'other'});
+  shown = null;
   draw();
+  $('info').textContent = 'The picture comes when a whole slot of 15 s has been received and decoded.';
 }
 
 const showStation = () => setStatus(`${source.receiver.label} · ${source.freq} kHz · ${decibels(source.level)}`);
+
+/** the list of bands shows the one of the frequency */
+function showBand() { $('band').value = BANDS.some(([, khz]) => khz === $('freq').valueAsNumber) ? String($('freq').valueAsNumber) : ''; }
 
 /** an address without http:// or https:// is taken as the page's own kind */
 const readAddress = text => parseReceiver(SECURE && !text.includes('://') && text.trim() ? `https://${text.trim()}` : text);
@@ -88,8 +96,6 @@ function start(first) {
 }
 function stop() {
   source.stop();
-  live = null;
-  draw();
   showReceiver();
   showButtons();
   setStatus('Stopped');
@@ -127,17 +133,25 @@ $('receivers').onchange = () => {
   saveSettings();
 };
 $('address').oninput = showReceiver;
-for (const id of ['freq', 'centre', 'width']) $(id).onchange = () => { if (source.running) start(source.receiver); else saveSettings(); };
+$('band').onchange = () => {
+  if (!$('band').value) return;
+  $('freq').value = $('band').value;
+  $('freq').onchange();
+};
+$('freq').oninput = showBand;
+for (const id of ['freq', 'centre', 'width']) $(id).onchange = () => {
+  showBand();
+  if (source.running) start(source.receiver); else saveSettings();
+};
 $('depth').onchange = saveSettings;
 for (const id of ['freq', 'address']) $(id).onkeydown = ({key}) => { if (key === 'Enter' && !source.running) $('listen').click(); };
 
 if (SECURE) $('address').placeholder = 'https://host/ or empty: any from the list';
 $('receivers').append(new Option(ANY_TEXT, ANY), ...receivers.map(({label}, i) => new Option(label, i)));
+$('band').append(new Option('other', ''), ...BANDS.map(([name, khz]) => new Option(`${name} – ${khz}`, khz)));
 loadSettings();
+showBand();
 showReceiver();
-setInterval(() => {                        // the picture grows while a slot is received
-  const {current} = source;
-  if (!current || document.hidden) return;
-  if (!$('status').classList.contains('error')) showStation();
-  requestLive(current.slot, current.samples);
-}, LIVE_MS);
+setInterval(() => {                        // the S-meter
+  if (source.current && !document.hidden && !$('status').classList.contains('error')) showStation();
+}, STATUS_MS);

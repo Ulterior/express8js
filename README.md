@@ -217,11 +217,11 @@ folder together: both use the files next to them.
 
 ### Live from a KiwiSDR
 
-![The KiwiSDR page: the slot being received, and the messages of the last ones](browser/kiwi-sdr-skimmer/screenshot.png)
+![The KiwiSDR page: the last slot, and the messages of the last few](browser/kiwi-sdr-skimmer/screenshot.png)
 
 `browser/kiwi-sdr-skimmer/index.html` decodes live from a [KiwiSDR](http://kiwisdr.com), a receiver that its owner shares on the
-internet. It needs no radio, no sound card and no server: the browser connects to the receiver by itself. Double-click the file, enter the
-frequency in kHz (FT8 on 20 m is 14074) and press *Start*.
+internet. It needs no radio, no sound card and no server: the browser connects to the receiver by itself. Double-click the file, choose a
+band or enter a frequency in kHz, and press *Start*. The picture and the messages of a slot come when all of it was received.
 
 - **Receiver:** give an address, or leave it empty for any of the 849 in the list. While it runs, the list shows the one in use,
   and you can pick another one there. *Next* takes one at random. If a receiver is full, wants a password or stops, the page goes on to another one.
@@ -233,7 +233,7 @@ frequency in kHz (FT8 on 20 m is 14074) and press *Start*.
   such a page connect to the others. Opened from a folder, or from a web server with `http`, it uses all of them.
 - The clock of the computer must be right to within about a second.
 
-The page was tested in Chromium with a stand-in for the receiver, which is where the picture comes from; it plays recordings. `kiwi.js` is
+The page was tested in Chrome with a real receiver, and with a stand-in that plays recordings, which is where the picture comes from. `kiwi.js` is
 the connection to the receiver by itself, for your own page.
 
 ### Sound inputs and recordings

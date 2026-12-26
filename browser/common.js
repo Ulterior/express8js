@@ -1,7 +1,7 @@
 // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
 // common.js -- what the pages in this folder share: the worker that decodes, the picture of a slot, and the list of
 // messages. A page has its own script after this one, with two functions:
-//   isReceiving()   is a slot being received? If not, a late picture of one is not shown.
+//   isReceiving()   is sound coming in? Only then the clock and the bar of the slot run.
 //   onDecoded({slot, messages, time, callCount})   called after a slot was decoded and shown
 'use strict';
 
@@ -10,7 +10,7 @@ const BAND_HIGH = 3000;                    // Hz shown in the picture; the decod
 const ROW_SECONDS = 0.04, ROW_PIXELS = 2, BIN_HZ = 3.125;
 const WIDTH = BAND_HIGH/BIN_HZ, HEIGHT = SLOT_SECONDS/ROW_SECONDS*ROW_PIXELS, RULER_HEIGHT = 24;
 const SIGNAL_HZ = 50, SIGNAL_SECONDS = 12.64, LEAD_SECONDS = 0.5;       // a signal starts 0.5 s into the slot
-const LIVE_MS = 500;                       // between two pictures of the slot that is being received
+const TICK_MS = 100, STATUS_MS = 500;      // between two changes of the clock, and of the status line
 const SLOTS_KEPT = 40;                     // in the list of messages
 const CALLS_KEY = 'express8js-calls', THEME_KEY = 'express8js-theme';
 const TICK_HZ = 100, TICK_LABEL_HZ = 500, TICK_LENGTH = 3, TICK_LABEL_LENGTH = 6, RULER_TEXT_Y = 9, RULER_UNIT_WIDTH = 18;
@@ -35,41 +35,21 @@ function setStatus(text, error = false) {
 
 /** Runs in the worker. Messages to it:
  *   {type: 'calls', text}                     callsigns from an earlier visit
- *   {type: 'other'}                           the sound comes from another receiver from now on
- *   {type: 'live', slot, samples, settings}   draw a slot that is not complete yet
  *   {type: 'decode', slot, samples, options, settings}   options for the decoder
- * It answers with {type, slot, picture} and, for 'decode', messages, time and calls. */
+ * It answers to 'decode' with {slot, picture, messages, time, calls, callCount}, or {slot, error}. */
 function workerMain(express8js) {
   const decoder = new express8js.Decoder();
-  let noise = null;                        // of the columns of the last complete slot
-
-  /** Noise for a receiver that was just switched on: that of the quieter columns nearby. In a
-   * complete slot the pauses between transmissions show it. */
-  function guessNoise(levels) {
-    const NEAR = 60, SHARE = 0.3;
-    return levels.map((_, x) => {
-      const near = levels.slice(Math.max(x - NEAR, 0), x + NEAR + 1).map(level => level.mean).sort((a, b) => a - b);
-      return near[Math.floor(near.length*SHARE)];
-    });
-  }
 
   self.onmessage = ({data: {type, slot, samples, options, settings, text}}) => {
     if (type === 'calls') { decoder.calls.load(text); return; }
-    if (type === 'other') { noise = null; return; }
-    const answer = {type, slot};
+    const answer = {slot};
     try {
-      if (type === 'live') {
-        const known = noise ?? guessNoise(express8js.drawSpectrogram(samples, [], null, settings)?.levels ?? []);
-        answer.picture = express8js.drawSpectrogram(samples, [], null, {...settings, noise: known});
-      } else {
-        const begin = performance.now();
-        answer.messages = decoder.decode(samples, options);
-        answer.time = performance.now() - begin;
-        answer.picture = express8js.drawSpectrogram(samples, [], decoder.sync, settings);
-        answer.calls = decoder.calls.toString();
-        answer.callCount = decoder.calls.size;
-        noise = answer.picture?.levels.map(level => level.noise) ?? null;
-      }
+      const begin = performance.now();
+      answer.messages = decoder.decode(samples, options);
+      answer.time = performance.now() - begin;
+      answer.picture = express8js.drawSpectrogram(samples, [], decoder.sync, settings);
+      answer.calls = decoder.calls.toString();
+      answer.callCount = decoder.calls.size;
     } catch (error) {
       answer.error = error.message;
     }
@@ -80,9 +60,7 @@ function workerMain(express8js) {
 /** A script made of text. This way the page also works from a folder, without a server. */
 const scriptUrl = text => `data:text/javascript,${encodeURIComponent(text)}`;
 const worker = new Worker(scriptUrl(`(${workerMain})((${createExpress8js})());`));
-let decoding = 0, drawing = false;         // requests that the worker has not answered yet
-
-const picture = settings => ({high: BAND_HIGH, rowPixels: ROW_PIXELS, ruler: false, ...settings});
+let decoding = 0;                          // requests that the worker has not answered yet
 
 /** slot: start in ms, or the name of a recording */
 function requestDecode(slot, samples) {
@@ -92,28 +70,17 @@ function requestDecode(slot, samples) {
   }
   decoding++;
   const depth = $('depth').value, options = {depth: parseInt(depth), extraDeep: depth.endsWith('x')};
-  worker.postMessage({type: 'decode', slot, samples, options, settings: picture()});
-}
-function requestLive(slot, samples) {
-  if (drawing || decoding) return;
-  drawing = true;
-  worker.postMessage({type: 'live', slot, samples, settings: picture({syncCurve: false})});
+  worker.postMessage({type: 'decode', slot, samples, options, settings: {high: BAND_HIGH, rowPixels: ROW_PIXELS, ruler: false}});
 }
 
 worker.onmessage = ({data}) => {
-  if (data.type === 'decode') decoding--;
-  else drawing = false;
+  decoding--;
   if (data.error) { setStatus(data.error, true); return; }
-  if (data.type === 'live') {
-    if (isReceiving()) showLive(data);
-    return;
-  }
   store.set('sessionStorage', CALLS_KEY, data.calls);
   const count = data.messages.length;
   $('info').textContent = `${nameOf(data.slot)}: ${count} message${count === 1 ? '' : 's'} in ${(data.time/1000).toFixed(2)} s, `
     + `${data.callCount} callsign${data.callCount === 1 ? '' : 's'} known`;
   shown = data;
-  live = null;
   draw();
   list(data);
   onDecoded(data);
@@ -129,7 +96,6 @@ const nameOf = slot => typeof slot === 'number' ? `${new Date(slot).toISOString(
 // ---- the picture ---------------------------------------------------------------------------
 
 let shown = null;                          // the last decoded slot: {slot, picture, messages}
-let live = null;                           // the slot being received: {slot, picture}
 
 const rowAt = seconds => Math.round(seconds/ROW_SECONDS)*ROW_PIXELS;
 
@@ -156,21 +122,8 @@ function draw() {
     if ($('boxes').checked) drawBoxes(shown.messages);
     if ($('labels').checked) drawLabels(shown.messages);
   }
-  if (live?.picture) {                     // what was received so far covers the slot before
-    const now = rowAt(live.picture.start) + live.picture.height;
-    context.fillStyle = BLACK;
-    context.fillRect(0, 0, WIDTH, now);
-    putPicture(live.picture);
-    context.fillStyle = WHITE;
-    context.fillRect(0, now, WIDTH, 1);
-  }
   if (ruler) drawRuler();
 }
-function showLive(data) {
-  live = data;
-  draw();
-}
-
 function drawRuler() {
   context.fillStyle = BLACK;
   context.fillRect(0, HEIGHT, WIDTH, RULER_HEIGHT);
@@ -254,8 +207,8 @@ document.documentElement.classList.toggle('dark', dark === 'true');
 $('theme').onclick = () => store.set('localStorage', THEME_KEY, String(document.documentElement.classList.toggle('dark')));
 
 setInterval(() => {
-  const now = Date.now();
-  $('clock').textContent = new Date(now).toISOString().slice(11, 19);
-  $('progress').style.width = `${now % SLOT_MS/SLOT_MS*100}%`;
-}, 100);
+  const now = Date.now(), on = isReceiving();
+  $('clock').textContent = on ? new Date(now).toISOString().slice(11, 19) : '';
+  $('progress').style.width = on ? `${now % SLOT_MS/SLOT_MS*100}%` : 0;
+}, TICK_MS);
 draw();

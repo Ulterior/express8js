@@ -23,14 +23,10 @@
         <button id="theme" type="button" aria-label="Switch between day and night" title="day or night"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button>
       </header>
       <div class="controls">
-        <label>Frequency <input id="freq" type="number" step="0.01" min="100" max="32000" placeholder="kHz" list="bands" title="dial frequency in kHz, USB"> kHz</label>
+        <label>Band <select id="band"></select></label>
+        <label>Frequency <input id="freq" type="number" step="0.01" min="100" max="32000" placeholder="kHz" title="dial frequency in kHz, USB"> kHz</label>
         <label title="centre of the passband, Hz">cf <input id="centre" type="number" step="50" min="100" max="5900" value="1500"></label>
         <label title="width of the passband, Hz">bw <input id="width" type="number" step="100" min="100" max="6000" value="2400"></label>
-        <datalist id="bands">
-          <option value="1840">160 m</option><option value="3573">80 m</option><option value="5357">60 m</option>
-          <option value="7074">40 m</option><option value="10136">30 m</option><option value="14074">20 m</option>
-          <option value="18100">17 m</option><option value="21074">15 m</option><option value="24915">12 m</option><option value="28074">10 m</option>
-        </datalist>
         <button id="listen" type="button" class="main">Start</button>
       </div>
       <div class="controls">

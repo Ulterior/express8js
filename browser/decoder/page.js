@@ -148,7 +148,7 @@ async function startListening() {
     // the browser only runs what leads to the loudspeaker
     new MediaStreamAudioSourceNode(audio, {mediaStream: stream}).connect(pieces).connect(silent).connect(audio.destination);
     for (const track of stream.getAudioTracks()) track.onended = () => { stopListening(); setStatus('The sound has ended'); };
-    receiver = {stream, audio, timer: setInterval(() => showReceived(recorder.current), LIVE_MS)};
+    receiver = {stream, audio, timer: setInterval(() => showReceived(recorder.current), STATUS_MS)};
     $('listen').textContent = 'Stop';
     $('listen').classList.add('on');
     if (source === 'mic') listDevices();
@@ -164,7 +164,6 @@ function showReceived(current) {
   if (!current) { setStatus('Waiting for sound…'); return; }
   const {slot, samples} = current, silence = samples.length > RATE && samples.subarray(-RATE).every(v => v === 0);
   setStatus(silence ? 'Listening, but there is only silence. Is the receiver playing?' : `Receiving the slot of ${nameOf(slot)}`, silence);
-  requestLive(slot, samples);
 }
 
 function stopListening() {
@@ -173,8 +172,6 @@ function stopListening() {
   for (const track of receiver.stream.getTracks()) track.stop();
   receiver.audio.close();
   receiver = null;
-  live = null;
-  draw();
   $('listen').textContent = 'Listen';
   $('listen').classList.remove('on');
   setStatus('Stopped');
