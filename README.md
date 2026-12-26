@@ -5,17 +5,36 @@ Node.js and [browsers](#browser). There is nothing to compile, and it needs no o
 A [demo page](#demo-page) decodes live from a receiver.
 
 **New in 1.1: [`--extra-deep`](#--extra-deep)** (`extraDeep` in the library) decodes signals that are
-about 1 dB weaker, and many more next to strong ones. In the 54 test recordings it finds 444 messages
-instead of 403. [Known callsigns](#known-callsigns-apriori) now help with many more signals, too.
+about 1 dB weaker, and many more next to strong ones. In the 54 test recordings it finds 458 messages
+instead of 417. [Known callsigns](#known-callsigns-apriori) now help with many more signals, too.
 
-![The demo page: a spectrogram with 22 decoded messages, and the list of the messages](browser/screenshot.png)
+### Why strong signals were missed
+
+It was a real bug, and WSJT-X's own code has it too. The search scores each frequency for signals starting near the
+normal time, then checks only the best 1,000. The normal band has 1,217. A strong signal starting more than 0.4 s off
+scores very badly there, so it could be among the 217 never checked. Since version 1.1.1 all of them are checked:
+
+| Messages in the 54 test recordings | Before | Now |
+|---|---|---|
+| Depth 1 | 343 | 353 |
+| Depth 2 | 403 | 417 |
+| Depth 3 | 415 | 429 |
+| Depth 2, `--extra-deep` | 444 | 458 |
+| Depth 3, `--extra-deep` | 448 | 464 |
+
+Every message found before is still found.
+[More about it](https://github.com/Ulterior/express8c/blob/main/OPTIMIZATIONS.md#strong-signals-that-were-missed)
+
+### Example and speed
+
+![The demo page: a spectrogram with 23 decoded messages, and the list of the messages](browser/screenshot.png)
 
 **Decoding speed comparison** on 2 cores of an Intel Xeon server (virtual machine, 8 GB of memory, Linux x64):
 
 | Project | Depth 1 ST | Depth 2 ST | Depth 3 ST | Depth 1 MT4 | Depth 2 MT4 | Depth 3 MT4 |
 |---|---|---|---|---|---|---|
-| [express8c](https://github.com/Ulterior/express8c) (C) | 14 ms | 28 ms | 62 ms | 8 ms | 18 ms | 37 ms |
-| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 115 ms | 232 ms | 458 ms | – | – | – |
+| [express8c](https://github.com/Ulterior/express8c) (C) | 15 ms | 30 ms | 66 ms | 9 ms | 19 ms | 39 ms |
+| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 117 ms | 240 ms | 481 ms | – | – | – |
 | [express8net](https://github.com/Ulterior/express8net) (C#, .NET 10) | 46 ms | 90 ms | 155 ms | 26 ms | 53 ms | 89 ms |
 | [express8java](https://github.com/Ulterior/express8java) (Java 21) | 69 ms | 130 ms | 215 ms | 38 ms | 72 ms | 117 ms |
 | [express8rust](https://github.com/Ulterior/express8rust) (Rust) | 17 ms | 37 ms | 74 ms | 10 ms | 23 ms | 45 ms |
@@ -23,12 +42,12 @@ instead of 403. [Known callsigns](#known-callsigns-apriori) now help with many m
 ST is 1 thread and MT4 is 4 threads, which share the 2 cores here. The times are averages per 15-second recording over the
 54 test recordings, for the decoding alone, once the program has warmed up. express8js always uses 1 thread.
 
-With `--extra-deep`, which finds more messages (444 instead of 403 at depth 2, and 448 instead of 415 at depth 3):
+With `--extra-deep`, which finds more messages (in express8js 458 instead of 417 at depth 2, and 464 instead of 429 at depth 3):
 
 | Project | Depth 2 ST | Depth 3 ST | Depth 2 MT4 | Depth 3 MT4 |
 |---|---|---|---|---|
-| [express8c](https://github.com/Ulterior/express8c) (C) | 69 ms | 130 ms | 41 ms | 75 ms |
-| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 575 ms | 1094 ms | – | – |
+| [express8c](https://github.com/Ulterior/express8c) (C) | 73 ms | 143 ms | 44 ms | 83 ms |
+| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 602 ms | 1152 ms | – | – |
 | [express8net](https://github.com/Ulterior/express8net) (C#, .NET 10) | 178 ms | 307 ms | 106 ms | 172 ms |
 | [express8java](https://github.com/Ulterior/express8java) (Java 21) | 301 ms | 507 ms | 167 ms | 282 ms |
 | [express8rust](https://github.com/Ulterior/express8rust) (Rust) | 89 ms | 170 ms | 53 ms | 98 ms |
@@ -282,11 +301,11 @@ standard error.
 
 | Depth | How it works | Decodes in the 54 test recordings | Time per recording |
 |---|---|---|---|
-| 1 | One stage, basic error correction | 343 | 116 ms |
-| 2 | Three stages, stronger error correction | 403 | 242 ms |
-| 3 | As 2, but also tries weaker candidates and harder error correction | 415 | 483 ms |
-| 2 `--extra-deep` | As 2, and follows the phase of the signals, see [below](#--extra-deep) | 444 | 575 ms |
-| 3 `--extra-deep` | As 3, follows the phase too, and searches one more round | 448 | 1094 ms |
+| 1 | One stage, basic error correction | 353 | 117 ms |
+| 2 | Three stages, stronger error correction | 417 | 240 ms |
+| 3 | As 2, but also tries weaker candidates and harder error correction | 429 | 481 ms |
+| 2 `--extra-deep` | As 2, and follows the phase of the signals, see [below](#--extra-deep) | 458 | 602 ms |
+| 3 `--extra-deep` | As 3, follows the phase too, and searches one more round | 464 | 1152 ms |
 
 The times are for a decoder that stays in memory, on the server described at the top.
 
@@ -310,7 +329,7 @@ Synthetic signals at depth 2, each decoded with and without the option:
 | Next to a strong signal | 65.2% | 79.2% | – |
 | Busy band | 69.1% | 75.3% | – |
 
-- In the 54 test recordings it finds 41 more messages at depth 2 and 33 more at depth 3, and loses
+- In the 54 test recordings it finds 41 more messages at depth 2 and 35 more at depth 3, and loses
   none.
 - It works at depth 2 and 3. If you give no depth, the program uses depth 2.
 - It can lose a signal that the normal decoder finds, but that is rare: of 37,244 synthetic signals
@@ -415,7 +434,7 @@ node bin/decode.js one.wav
 
 The table at the top compares the versions. The program takes about 0.3 s more, for starting Node.js
 and for the first run of the code, which is always slower. A decoder that stays in memory uses about
-170 MB. If you need more speed, [express8c](https://github.com/Ulterior/express8c) is about 7 times
+170 MB. If you need more speed, [express8c](https://github.com/Ulterior/express8c) is about 8 times
 faster on one thread.
 
 ## Tests
@@ -425,8 +444,7 @@ npm test
 ```
 
 The tests decode the 54 recordings in `test/recordings` at depth 2 and 3 and compare them with the
-reference results in `test/expected`: those of the original express8 decoder at depth 2, and of its
-C version at depth 3 and with `--extra-deep`. They also send every form of message through the encoder and back, and check
+reference results in `test/expected`, which are those of express8c 1.2.1. They also send every form of message through the encoder and back, and check
 the programs, and the built files if there are any. Tested with Node.js 18, 20 and 22.
 
 `src/constants.js` holds the constants: protocol values, decoder settings, message fields and exit

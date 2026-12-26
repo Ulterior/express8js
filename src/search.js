@@ -2,7 +2,7 @@
 // search.js -- everything a decoding pass derives from the audio as a whole: the noise
 // baseline, and the candidates, which are places in time and frequency that match the
 // Costas arrays of a signal.
-import {BASE_SPECTRA, COSTAS, COSTAS_LEN, COSTAS_STEP, DUP_FREQ, DUP_TIME, MAX_CANDIDATES, MAX_PRE_CANDIDATES, NUTTALL,
+import {BASE_SPECTRA, COSTAS, COSTAS_LEN, COSTAS_STEP, DUP_FREQ, DUP_TIME, MAX_CANDIDATES, NUTTALL,
   QSO_NEAR, SPEC_BINS, SPEC_DF, SPEC_FFT, SPEC_SCALE, SPEC_STEP, SAMPLE_RATE, SYMBOL_SAMPLES, SYMBOL_STEPS, SYNC_LAG_MAX,
   SYNC_LAG_NEAR, SYNC_LAG_START, SYNC_PAD, SYNC_PAD_END, SYNC_PERCENTILE, SYNC_SPECTRA, TWO_PI, WINDOW_SCALE} from './constants.js';
 import {PowerSpectrum} from './fft.js';
@@ -102,15 +102,16 @@ export class Search {
     for (let i = 0; i < count; i++) { near[i] /= level; any[i] /= level2; }
 
     // strongest bins first: the best lag near the nominal time, and the best anywhere if
-    // that is another one. Times are in single precision, because neighbours in time are
+    // that is another one. All bins count: a strong signal that starts at another time can
+    // have one of the lowest values near the nominal one. Times are in single precision, because neighbours in time are
     // exactly DUP_TIME apart: this way the same ones are dropped as in the C version.
     const found = [], step = Math.fround(SPEC_STEP/SAMPLE_RATE);
     const key = Float64Array.from(near, v => Number.isNaN(v) ? Infinity : v);
     const order = Array.from(key.keys()).sort((a, b) => key[a] - key[b] || a - b).reverse();
     const take = (i, sync, lag) => {
-      if (sync >= threshold && found.length < MAX_PRE_CANDIDATES) found.push({freq: (low + i)*SPEC_DF, time: Math.fround((lag - 0.5)*step), sync});
+      if (sync >= threshold) found.push({freq: (low + i)*SPEC_DF, time: Math.fround((lag - 0.5)*step), sync});
     };
-    for (const i of order.slice(0, MAX_PRE_CANDIDATES)) {
+    for (const i of order) {
       take(i, near[i], nearLag[i]);
       if (anyLag[i] !== nearLag[i]) take(i, any[i], anyLag[i]);
     }

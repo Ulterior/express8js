@@ -118,8 +118,7 @@ export const SYNC_LAG_MAX = 62;
 export const SYNC_LAG_NEAR = 10;
 export const SYNC_LAG_START = 12;          // lag 0 is a start 0.5 s into the slot
 export const SYNC_PERCENTILE = 0.40;       // the bin that stands for no signal
-export const MAX_PRE_CANDIDATES = 1000;    // candidates before duplicates are removed
-export const MAX_CANDIDATES = 600;         //   ... and after
+export const MAX_CANDIDATES = 600;         // candidates of a pass, without duplicates
 export const DUP_FREQ = 4.0;               // two candidates nearer than this in Hz ...
 export const DUP_TIME = 0.04;              //   ... and s are one
 

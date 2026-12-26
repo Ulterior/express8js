@@ -1,4 +1,4 @@
-/*! express8js 1.1.0, FT8 decoder and encoder. Copyright (C) 2026 Leo, LY1H. License: GPL-3.0-only.
+/*! express8js 1.1.1, FT8 decoder and encoder. Copyright (C) 2026 Leo, LY1H. License: GPL-3.0-only.
  * Source code, license and credits: https://github.com/Ulterior/express8js */
 var createExpress8js = () => {
 var library = (function (exports) {
@@ -124,8 +124,7 @@ var library = (function (exports) {
   const SYNC_LAG_NEAR = 10;
   const SYNC_LAG_START = 12;          // lag 0 is a start 0.5 s into the slot
   const SYNC_PERCENTILE = 0.40;       // the bin that stands for no signal
-  const MAX_PRE_CANDIDATES = 1000;    // candidates before duplicates are removed
-  const MAX_CANDIDATES = 600;         //   ... and after
+  const MAX_CANDIDATES = 600;         // candidates of a pass, without duplicates
   const DUP_FREQ = 4.0;               // two candidates nearer than this in Hz ...
   const DUP_TIME = 0.04;              //   ... and s are one
 
@@ -749,7 +748,6 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     MAX_GRID6: MAX_GRID6,
     MAX_HARD_ERRORS: MAX_HARD_ERRORS,
     MAX_PASSES: MAX_PASSES,
-    MAX_PRE_CANDIDATES: MAX_PRE_CANDIDATES,
     MEDIAN_DB: MEDIAN_DB,
     MIDDLE_SAMPLES: MIDDLE_SAMPLES,
     MIN_CALL_LEN: MIN_CALL_LEN,
@@ -3063,15 +3061,16 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       for (let i = 0; i < count; i++) { near[i] /= level; any[i] /= level2; }
 
       // strongest bins first: the best lag near the nominal time, and the best anywhere if
-      // that is another one. Times are in single precision, because neighbours in time are
+      // that is another one. All bins count: a strong signal that starts at another time can
+      // have one of the lowest values near the nominal one. Times are in single precision, because neighbours in time are
       // exactly DUP_TIME apart: this way the same ones are dropped as in the C version.
       const found = [], step = Math.fround(SPEC_STEP$1/SAMPLE_RATE);
       const key = Float64Array.from(near, v => Number.isNaN(v) ? Infinity : v);
       const order = Array.from(key.keys()).sort((a, b) => key[a] - key[b] || a - b).reverse();
       const take = (i, sync, lag) => {
-        if (sync >= threshold && found.length < MAX_PRE_CANDIDATES) found.push({freq: (low + i)*SPEC_DF$1, time: Math.fround((lag - 0.5)*step), sync});
+        if (sync >= threshold) found.push({freq: (low + i)*SPEC_DF$1, time: Math.fround((lag - 0.5)*step), sync});
       };
-      for (const i of order.slice(0, MAX_PRE_CANDIDATES)) {
+      for (const i of order) {
         take(i, near[i], nearLag[i]);
         if (anyLag[i] !== nearLag[i]) take(i, any[i], anyLag[i]);
       }
