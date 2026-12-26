@@ -1,6 +1,6 @@
 // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
 // common.js -- what the pages in this folder share: the worker that decodes, the picture of a slot, and the list of
-// messages. A page has its own script after this one, with three functions:
+// messages with the countries. A page has its own script after this one, with three functions:
 //   isReceiving()   is sound coming in? Only then the clock and the bar of the slot run.
 //   isWanted(slot)   does the picture of this slot still belong on the page?
 //   onDecoded({slot, messages, time, callCount})   called after a slot was decoded and shown
@@ -12,12 +12,14 @@ const ROW_SECONDS = 0.04, ROW_PIXELS = 2, BIN_HZ = 3.125;
 const WIDTH = BAND_HIGH/BIN_HZ, HEIGHT = SLOT_SECONDS/ROW_SECONDS*ROW_PIXELS, RULER_HEIGHT = 24;
 const SIGNAL_HZ = 50, SIGNAL_SECONDS = 12.64, LEAD_SECONDS = 0.5;       // a signal starts 0.5 s into the slot
 const TICK_MS = 100, STATUS_MS = 500;      // between two changes of the clock, and of the status line
-const SLOTS_KEPT = 40;                     // in the list of messages
+const SLOTS_KEPT = 40, COLUMNS = 5;        // in the list of messages
 const CALLS_KEY = 'express8js-calls', THEME_KEY = 'express8js-theme';
 const TICK_HZ = 100, TICK_LABEL_HZ = 500, TICK_LENGTH = 3, TICK_LABEL_LENGTH = 6, RULER_TEXT_Y = 9, RULER_UNIT_WIDTH = 18;
 const LABEL_STEP = 23, LABEL_HEIGHT = 19, LABEL_PAD = 7, LABEL_ARROW = 5, LABEL_ROUND = 5, LABEL_GAP = 2;
 const RULER_FONT = '11px ui-monospace, Consolas, monospace', LABEL_FONT = '12px system-ui, sans-serif';
 const BLACK = '#000', WHITE = '#fff', BOX_COLOUR = '#ff00ff', TICK_COLOUR = '#808080', TICK_LABEL_COLOUR = '#d0d0d0', LABEL_COLOUR = 'rgba(0, 0, 0, .85)';
+
+const countries = parseCountryList(COUNTRY_LIST);
 
 const $ = id => document.getElementById(id);
 const canvas = $('canvas'), context = canvas.getContext('2d');
@@ -194,7 +196,7 @@ function list({slot, messages}) {
   body.querySelector('.empty')?.closest('tr').remove();
   const title = document.createElement('tr'), name = title.insertCell();
   title.className = 'slot';
-  name.colSpan = 4;
+  name.colSpan = COLUMNS;
   name.textContent = `${nameOf(slot)}${messages.length ? '' : ' – no messages'}`;
   const rows = messages.map(({snr, dt, freq, message}) => {
     const row = document.createElement('tr');
@@ -203,6 +205,7 @@ function list({slot, messages}) {
     cell(row, dt.toFixed(1));
     cell(row, freq.toFixed(0));
     cell(row, message);
+    cell(row, findCountry(countries, senderOf(message)));
     return row;
   });
   body.prepend(title, ...rows);

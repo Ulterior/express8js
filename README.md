@@ -215,6 +215,9 @@ parentPort.on('message', samples => parentPort.postMessage(decoder.decode(sample
 The [release](https://github.com/Ulterior/express8js/releases) and this repository have two pages in the folder `browser`. Keep the
 folder together: both use the files next to them.
 
+Both show the country of the station that sends each message, from [cty.dat](https://www.country-files.com) by Jim Reisert AD1C. When
+there is a newer `cty.dat`, `node tools/country_list.mjs cty.dat` makes the list `browser/country_list.js` again.
+
 ### Live from a KiwiSDR
 
 ![The KiwiSDR page: the last slot, and the messages of the last few](browser/kiwi-sdr-skimmer/screenshot.png)
