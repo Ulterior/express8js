@@ -1,15 +1,13 @@
 // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
 // decoder.js -- decode one recording of 15 s.
 //
-// At depth 2 and 3 there are three stages, like in WSJT-X while the audio is coming in:
-// decode; subtract those signals from fresh audio; decode what is left. Each decoding stage
-// makes up to 3 passes of
+// Depth 2 has three stages, like WSJT-X while the audio is coming in: decode; subtract those
+// signals from fresh audio; decode what is left. Each decoding stage makes up to 3 passes of
 //     search  ->  decode every candidate  ->  subtract the signals found.
-// With refineFix the last two stages are repeated. The second round starts again from the
-// decodes of the first stage, subtracts them with the corrected time refinement, and reports
-// only messages that the first round did not. The first round is not affected by it, so
-// nothing it decodes can be lost. With extraDeep the first round has the corrected refinement
-// and the second round, at depth 3, the other one.
+// For everything beyond depth 2 one more stage follows: all signals found so far are taken out
+// of fresh audio, with the corrected time refinement, and depth 3 or the channel tracker
+// (extraDeep) looks at what is left. It only adds messages, so nothing that depth 2 decodes can
+// be lost.
 import * as C from './constants.js';
 import {aprioriMessages, decodeCandidate} from './candidate.js';
 import {Band} from './band.js';
@@ -50,8 +48,8 @@ export class Decoder {
   #search = new Search();
   #band = new Band();
   #samples; #options; #apriori;
-  #audio; #second;                         // the audio of the stage, and that of the second stage
-  #signals; #messages; #firstRound;        // what was found so far
+  #audio;                                  // of the stage
+  #signals; #messages;        // what was found so far
 
   /** calls: a table of callsigns to use instead of a new one */
   constructor(calls = new Callsigns()) {
@@ -77,46 +75,48 @@ export class Decoder {
     this.#band.reset();
     if (depth === C.DEPTH_FAST) this.#passes(C.PASSES_FAST, C.SYNCMIN_NORMAL, this.#apriori, 0);
     else {
-      this.#passes(C.PASSES_FULL, extraDeep ? C.SYNCMIN_TRACK : C.SYNCMIN_EARLY, null, 0);
-      const early = this.#signals.length;
-      this.#lastStages(early, false);
-      // The second round would do nothing new if no signal of the first stage is refined.
-      const refined = extraDeep || depth === C.DEPTH_DEEP || this.#signals.slice(0, early).some(s => !isEarly(s));
-      if ((refineFix || (extraDeep && depth === C.DEPTH_DEEP)) && refined) this.#lastStages(early, true);
+      this.#passes(C.PASSES_FULL, C.SYNCMIN_EARLY, null, 0);
+      this.#fullStage();
+      if (extraDeep || depth === C.DEPTH_DEEP || refineFix) this.#oneMoreStage();
     }
     const messages = this.#messages;
-    this.#samples = this.#audio = this.#second = this.#signals = null;
+    this.#samples = this.#audio = this.#signals = null;
     return messages;
   }
 
-  /** the middle and the full stage; early: how many signals the first stage found */
-  #lastStages(early, secondRound) {
-    const {depth, extraDeep} = this.#options, deep = depth === C.DEPTH_DEEP, signals = this.#signals;
-    const fix = extraDeep ? !secondRound : secondRound, refine = extraDeep || deep;
-    if (refine || !secondRound) {          // else this stage refines nothing, so it is the same in both rounds
-      this.#second = toAudio(this.#samples);
-      for (const s of signals.slice(0, early)) if (isEarly(s)) subtractSignal(this.#second, FIRST, LAST, s, refine, fix);
-    }
+  /** the middle and the full stage of depth 2, after the first one */
+  #fullStage() {
+    const signals = [...this.#signals], second = toAudio(this.#samples);
+    for (const s of signals) if (isEarly(s)) subtractSignal(second, FIRST, LAST, s);
     // continue from there, with the end as received
     this.#audio = toAudio(this.#samples);
-    this.#audio.set(this.#second.subarray(0, FIRST + C.MIDDLE_SAMPLES));
-    for (const s of signals.slice(0, early)) if (!isEarly(s)) subtractSignal(this.#audio, FIRST, LAST, s, true, fix);
-    this.#passes(C.PASSES_FULL, extraDeep ? C.SYNCMIN_TRACK : deep ? C.SYNCMIN_DEEP : C.SYNCMIN_NORMAL, this.#apriori, early, secondRound);
+    this.#audio.set(second.subarray(0, FIRST + C.MIDDLE_SAMPLES));
+    for (const s of signals) if (!isEarly(s)) subtractSignal(this.#audio, FIRST, LAST, s, true);
+    this.#passes(C.PASSES_FULL, C.SYNCMIN_NORMAL, this.#apriori, signals.length);
+  }
+
+  /** what goes beyond depth 2, on what is left of the recording */
+  #oneMoreStage() {
+    const {depth, extraDeep} = this.#options;
+    this.#audio = toAudio(this.#samples);
+    for (const s of this.#signals) subtractSignal(this.#audio, FIRST, LAST, s, true, true);
+    this.#passes(C.PASSES_FULL, extraDeep ? C.SYNCMIN_TRACK : depth === C.DEPTH_DEEP ? C.SYNCMIN_DEEP : C.SYNCMIN_NORMAL, this.#apriori, 0, true);
   }
 
   /** Decodes and subtracts the signals in the audio. before: how many of the signals were
-   * already known at the start of this round. */
-  #passes(count, threshold, apriori, before, secondRound = false) {
-    const {depth, extraDeep, low, high, qsoFreq} = this.#options, band = this.#band, audio = this.#audio, signals = this.#signals;
+   * already known at the start. beyond: this is the stage that goes beyond depth 2. */
+  #passes(count, threshold, apriori, before, beyond = false) {
+    const {low, high, qsoFreq} = this.#options, extraDeep = beyond && this.#options.extraDeep;
+    const depth = beyond ? this.#options.depth : Math.min(this.#options.depth, C.DEPTH_NORMAL), band = this.#band, audio = this.#audio, signals = this.#signals;
     const lowBin = Math.max(Math.round(low/C.SPEC_DF), 1), highBin = Math.round(high/C.SPEC_DF);
     if (Math.round(C.SYNC_PERCENTILE*(highBin - lowBin + 1)) < 1) return;
-    // the signals this round knows; those of the first round do not count as found again
+    // the signals this stage has found; those of the stages before the last one do not count
     const mine = new Set(signals.slice(0, before));
     let foundBefore = 0;
     for (let pass = 1; pass <= count; pass++) {
       if (pass > 1 && mine.size === foundBefore) break;    // nothing new was subtracted
       if (pass > 1) foundBefore = mine.size;
-      const passDepth = pass === 1 && depth === C.DEPTH_DEEP ? C.DEPTH_NORMAL : depth;
+      const passDepth = pass === 1 && extraDeep && depth === C.DEPTH_DEEP ? C.DEPTH_NORMAL : depth, method = `${passDepth} ${extraDeep}`;
       if (band.passes >= C.MAX_PASSES) band.reset();
       band.update(audio, FIRST, low, high);
       const noise = this.#search.baseline(audio, FIRST, lowBin, highBin);
@@ -126,26 +126,26 @@ export class Decoder {
       // All candidates of a pass see the same audio. Their results are used afterwards.
       const context = {depth: passDepth, extraDeep, calls: this.calls, apriori, qsoFreq}, results = [];
       for (const candidate of candidates) {
-        if (band.wouldFail(candidate, passDepth, apriori !== null)) continue;
+        if (band.wouldFail(candidate, method, apriori !== null)) continue;
         const level = noise[Math.round(candidate.freq/C.SPEC_DF) - lowBin];
         const result = decodeCandidate(band.spectrum, candidate.freq, candidate.time, C.DB_PER_BEL**((level - C.BASE_REF_DB)/C.DB_PER_BEL), context);
         if (result.failed === undefined) results.push({...result, sync: candidate.sync});
-        else if (result.failed) band.recordFailure(candidate, passDepth, result.failed);
+        else if (result.failed) band.recordFailure(candidate, method, result.failed);
       }
       for (const signal of results) {
-        this.#add(signal, mine, secondRound);
+        this.#add(signal, mine, beyond);
         subtractSignal(audio, FIRST, LAST, signal);
       }
     }
   }
 
   /** keeps a decoded signal if its message is new */
-  #add(signal, mine, secondRound) {
+  #add(signal, mine, beyond) {
     const signals = this.#signals;
     signal.message = unpack(signal.bits, this.calls, {myCall: this.#options.myCall, hisCall: this.#options.hisCall});
-    // in the second round a <...> may read differently, so compare the message bits (tones) too
+    // in the last stage a <...> may read differently, so compare the message bits (tones) too
     const known = signals.find(s => s.message === signal.message
-      || (secondRound && s.tones.every((tone, i) => tone === signal.tones[i])));
+      || (beyond && s.tones.every((tone, i) => tone === signal.tones[i])));
     if (known) { mine.add(known); return; }
     if (signals.length >= C.MAX_DECODES) return;
     signals.push(signal);

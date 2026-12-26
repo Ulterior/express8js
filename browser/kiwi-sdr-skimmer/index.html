@@ -4,41 +4,45 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>express8js: FT8 decoder</title>
+  <title>express8js: KiwiSDR FT8 decoder</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="../style.css">
 </head>
 <body>
   <main>
     <section class="picture" aria-label="Spectrogram">
       <div class="slotbar"><div id="progress"></div><div class="end" title="end of the transmission, 13.1 s"></div></div>
       <canvas id="canvas"></canvas>
-      <p id="info">Load a recording, or listen to a receiver.</p>
+      <p id="info">Enter a frequency and press Start.</p>
     </section>
 
     <section class="side">
       <header>
-        <h1>FT8 decoder</h1>
+        <h1>KIWI SDR FT8 decoder</h1>
         <time id="clock" title="your computer's clock, UTC"></time>
         <button id="theme" type="button" aria-label="Switch between day and night" title="day or night"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button>
       </header>
       <div class="controls">
-        <button id="listen" type="button" class="main">Listen</button>
-        <label>to <select id="source">
-          <option value="mic">microphone</option>
-          <option value="tab">another tab</option>
-        </select></label>
-        <select id="device" aria-label="Sound input" hidden></select>
-        <span class="or">or</span>
-        <button id="open" type="button">Open recording…</button>
-        <button id="example" type="button">Example</button>
-        <input id="file" type="file" accept="audio/*,.wav" hidden>
+        <label>Frequency <input id="freq" type="number" step="0.01" min="100" max="32000" placeholder="kHz" list="bands" title="dial frequency in kHz, USB"> kHz</label>
+        <label title="centre of the passband, Hz">cf <input id="centre" type="number" step="50" min="100" max="5900" value="1500"></label>
+        <label title="width of the passband, Hz">bw <input id="width" type="number" step="100" min="100" max="6000" value="2400"></label>
+        <datalist id="bands">
+          <option value="1840">160 m</option><option value="3573">80 m</option><option value="5357">60 m</option>
+          <option value="7074">40 m</option><option value="10136">30 m</option><option value="14074">20 m</option>
+          <option value="18100">17 m</option><option value="21074">15 m</option><option value="24915">12 m</option><option value="28074">10 m</option>
+        </datalist>
+        <button id="listen" type="button" class="main">Start</button>
+      </div>
+      <div class="controls">
+        <input id="address" type="text" placeholder="http://host:8073/ or empty: any from the list" spellcheck="false" aria-label="Address of the receiver">
+        <select id="receivers" aria-label="Receivers in the list" title="pick one to switch to it; while running it shows the one in use"></select>
+        <button id="next" type="button" disabled title="another receiver from the list, chosen at random">Next</button>
       </div>
       <div class="controls">
         <label>Depth <select id="depth">
           <option value="1">1 – fast</option>
-          <option value="2" selected>2 – normal</option>
-          <option value="3">3 – deep</option>
+          <option value="2">2 – normal</option>
+          <option value="3" selected>3 – deep</option>
           <option value="2x">2 – extra deep</option>
           <option value="3x">3 – extra deep</option>
         </select></label>
@@ -54,13 +58,16 @@
         </table>
       </div>
       <footer>
-        Everything runs in your browser; no sound leaves your computer.
+        Your browser connects to the receiver and decodes by itself; no other server is used.
         <a href="https://github.com/Ulterior/express8js">express8js</a> by Leo LY1H, free software (GPL v3),
         based on express8 by Eric Urban and on WSJT-X.
       </footer>
     </section>
   </main>
-  <script src="express8js.js"></script>
+  <script src="../express8js.js"></script>
+  <script src="../common.js"></script>
+  <script src="kiwi_receivers.js"></script>
+  <script src="kiwi.js"></script>
   <script src="page.js"></script>
 </body>
 </html>

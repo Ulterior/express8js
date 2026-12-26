@@ -1,5 +1,5 @@
 // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
-// The 54 recordings against reference results, which are the output of express8c 1.2.1. Messages,
+// The 54 recordings against reference results, which are the output of express8c 1.3.0. Messages,
 // SNR and frequency have to be the same. The sync strength may differ by 0.2 and the quality by
 // 0.04, because compilers and processors round differently.
 import assert from 'node:assert/strict';

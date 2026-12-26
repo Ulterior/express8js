@@ -13,6 +13,7 @@ const {COSTAS, COSTAS_ARRAYS, COSTAS_LEN, COSTAS_STEP, DATA_SYMBOLS, DOWN_FFT, D
   SYMBOL_BITS, TAPER_BINS, TONES, TWO_PI} = C;
 
 export const FAILED_SYNC = 1, FAILED = 2;
+const TOO_WEAK = 0;
 
 /** the 79 tones of a message */
 export function tonesOf(bits) {
@@ -230,13 +231,16 @@ function normalize(set) {
   for (let i = 0; i < LDPC_N; i++) set[i] *= scale;
 }
 
+function dataSymbols(start) {
+  for (let k = 0; k < DATA_SYMBOLS; k++) demodulateSymbol(start, dataSymbol(k));
+}
+
 const largest = new Float64Array(3*TONES); // for each symbol of a group and each of its tones
 /** Soft bits from the data symbols: for groups of 1, 2 and 3 symbols, the largest power of
  * the sum of tone amplitudes over all tone patterns with a bit set, compared with the same
  * for the bit clear. The largest powers are kept per tone of each symbol, which serves all
  * its bits. A group that runs past the data borrows the next (sync) symbol, as in WSJT-X. */
-function softBits(start) {
-  for (let k = 0; k < DATA_SYMBOLS; k++) demodulateSymbol(start, dataSymbol(k));
+function softBits() {
   const half = DATA_SYMBOLS/2, m = largest;
   for (let h = 0; h < 2; h++) {
     const first = dataSymbol(h*half), bit = h*half*SYMBOL_BITS;
@@ -402,6 +406,50 @@ function snrOf(tones, noise) {
 // The sets of soft bits: 0 is from 1 symbol, which is enough for strong signals. After those of the tracker the rest finds few more,
 // so depth 2 leaves it out.
 const SETS_NORMAL = [0, 1, 2, 3], SETS_EXTRA = [0, C.TRACK_LLR], SETS_EXTRA_DEEP = [0, C.TRACK_LLR, 1, 2, 3];
+const SETS_SHIFTED = [1, 2];               // a small change of frequency only matters over 2 or 3 symbols
+
+/** The error correction has found a codeword, in word: is it a message? Returns the signal, null if not, or TOO_WEAK if other
+ * soft bits will not help. What only depth 3 or a second try finds is checked more strictly. apriori: see aprioriMessages */
+function accept(found, {freq, time, good}, apriori, second, noise, {depth, extraDeep, calls}) {
+  const bits = word.slice(0, C.MSG_BITS);
+  if (unpack(bits, calls, {learn: false}) === null) return null;
+  const tones = tonesOf(bits), snr = snrOf(tones, noise), strict = extraDeep || second || depth === C.DEPTH_DEEP;
+  if (strict && found.errors > C.TRACK_CHECK_ERRORS && !believable(tones, apriori && apriori.known)) return null;
+  if (good <= C.SYNC_WEAK && snr < C.SNR_MIN) return TOO_WEAK;
+  return {bits, tones, freq, time, snr: Math.max(snr, C.SNR_MIN), ...found, ap: apriori ? apriori.type : 0};
+}
+
+const timeOf = start => Math.fround((start - 1)*Math.fround(1/C.DOWN_RATE));        // see subtractSignal
+
+/** A signal is there, but it did not decode. The best time and frequency for the sync symbols is not always the best for the
+ * others: another signal, noise or fading may have moved it. So try again a little beside it. re and im hold its band.
+ * Returns the signal or null. */
+function secondTry(spectrum, start, freq, noise, tries, context) {
+  const {depth, extraDeep} = context, deep = depth === C.DEPTH_DEEP;
+  const steps = extraDeep ? C.TRACK_TRY_STEPS : C.SECOND_TRY_STEPS, count = extraDeep ? C.TRACK_TRIES : C.SECOND_TRIES;
+  let shift = 0;                           // of the band in re and im
+  for (const [later, higher] of deep ? steps : steps.slice(0, count)) {
+    const at = start + later, near = freq + higher*C.SECOND_TRY_HZ;
+    if (higher !== shift) downsample(spectrum, near);
+    shift = higher;
+    const good = syncSymbols(at), signal = {freq: near, time: timeOf(at), good};
+    if (good <= C.SYNC_REJECT) continue;
+    dataSymbols(at);
+    if (extraDeep) {
+      prepare(tonePower, ampR, ampI);
+      if (track(ALL_MODELS, null, null, tracked) < C.TRACK_ALL) continue;
+      const found = correctTracked(tries), result = found && accept(found, signal, null, true, noise, context);
+      if (result) return result;
+      continue;
+    }
+    softBits();
+    for (const set of higher ? SETS_SHIFTED : SETS_NORMAL) {
+      const found = correct(llr[set], null, OSD_ON_BITS), result = found && accept(found, signal, null, true, noise, context);
+      if (result) return result;
+    }
+  }
+  return null;
+}
 
 /** Decodes one candidate.
  *   spectrum: of the recording, {re, im}
@@ -409,7 +457,8 @@ const SETS_NORMAL = [0, 1, 2, 3], SETS_EXTRA = [0, C.TRACK_LLR], SETS_EXTRA_DEEP
  *   context: {depth, extraDeep, calls, apriori, qsoFreq}, apriori from aprioriMessages() or null
  * Returns {bits, tones, freq, time, snr, errors, distance, ap}, or {failed}, where failed is
  * FAILED_SYNC, FAILED or 0 (may succeed if tried again). */
-export function decodeCandidate(spectrum, freq, time, noise, {depth, extraDeep, calls, apriori, qsoFreq}) {
+export function decodeCandidate(spectrum, freq, time, noise, context) {
+  const {depth, extraDeep, apriori, qsoFreq} = context;
   downsample(spectrum, freq);
   const nominal = Math.round((time + C.NOMINAL_START)*C.DOWN_RATE);
   let start = bestStart(nominal - C.TIME_SEARCH, nominal + C.TIME_SEARCH, 0);
@@ -419,11 +468,10 @@ export function decodeCandidate(spectrum, freq, time, noise, {depth, extraDeep, 
     downsample(spectrum, freq);
   }
   start = bestStart(start - C.TIME_REFINE, start + C.TIME_REFINE, -1);
-  time = Math.fround((start - 1)*Math.fround(1/C.DOWN_RATE));          // see subtractSignal
-
   const good = syncSymbols(start);
   if (good <= C.SYNC_REJECT) return {failed: FAILED_SYNC};
-  softBits(start);
+  dataSymbols(start);
+  softBits();
   let sets = SETS_NORMAL, tries = triesAt[depth];
   if (extraDeep) {
     const deep = depth === C.DEPTH_DEEP;
@@ -435,18 +483,17 @@ export function decodeCandidate(spectrum, freq, time, noise, {depth, extraDeep, 
       sets = [];                           // near the contact, known bits may still help
     }
   }
+  const signal = {freq, time: timeOf(start), good};
   for (const pass of [...sets, ...apriori ?? []]) {
     const extra = typeof pass === 'object' ? pass : null;
     if (extra && extra.type >= C.AP_BOTH_CALLS && Math.abs(freq - qsoFreq) > C.AP_WIDTH) continue;
     const found = extra ? correct(extraDeep ? trackKnown(extra) : insertKnown(extra), extra.known, tries)
       : pass === C.TRACK_LLR ? correctTracked(tries) : correct(llr[pass], null, tries);
-    if (!found) continue;
-    const bits = word.slice(0, C.MSG_BITS);
-    if (unpack(bits, calls, {learn: false}) === null) continue;
-    const tones = tonesOf(bits), snr = snrOf(tones, noise);
-    if (extraDeep && found.errors > C.TRACK_CHECK_ERRORS && !believable(tones, extra && extra.known)) continue;
-    if (good <= C.SYNC_WEAK && snr < C.SNR_MIN) return {failed: 0};      // too weak to be believed
-    return {bits, tones, freq, time, snr: Math.max(snr, C.SNR_MIN), ...found, ap: extra ? extra.type : 0};
+    const result = found && accept(found, signal, extra, false, noise, context);
+    if (result === TOO_WEAK) return {failed: 0};
+    if (result) return result;
   }
-  return {failed: apriori ? 0 : FAILED};
+  // the tracker has told that there is a signal; without it, enough sync symbols have to be right
+  const again = depth !== C.DEPTH_FAST && (extraDeep ? sets.length > 0 : good >= C.SYNC_SECOND_TRY);
+  return (again && secondTry(spectrum, start, freq, noise, tries, context)) || {failed: apriori ? 0 : FAILED};
 }

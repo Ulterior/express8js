@@ -70,20 +70,20 @@ export class Band {
     this.#changes.push(change);
   }
 
-  /** remembers that a candidate failed in the current pass; how: FAILED_SYNC or FAILED */
-  recordFailure({freq, time}, depth, how) {
+  /** remembers that a candidate failed in the current pass; method: what it was tried with, how: FAILED_SYNC or FAILED */
+  recordFailure({freq, time}, method, how) {
     const key = `${freq} ${time}`, list = this.#failures.get(key) ?? [];
-    list.push({pass: this.passes - 1, depth, how});
+    list.push({pass: this.passes - 1, method, how});
     this.#failures.set(key, list);
   }
 
   /** has the candidate failed before, and has its band not changed since? apriori: known bits will be tried, which may
    * succeed where nothing else did */
-  wouldFail({freq, time}, depth, apriori) {
+  wouldFail({freq, time}, method, apriori) {
     const low = Math.max(Math.trunc(freq - FREQ_SEARCH - BAND_BELOW*BAUD) - 1, 0);
     const high = Math.min(Math.trunc(freq + FREQ_SEARCH + BAND_ABOVE*BAUD) + 2, BAND_BLOCKS);
     return (this.#failures.get(`${freq} ${time}`) ?? []).some(failure => {
-      if (failure.how !== FAILED_SYNC && (apriori || failure.depth !== depth)) return false;
+      if (failure.how !== FAILED_SYNC && (apriori || failure.method !== method)) return false;
       let moved = 0;                       // amplitudes add up at worst
       for (const change of this.#changes.slice(failure.pass + 1)) moved += Math.sqrt(change[high] - change[low]);
       return moved*moved <= REUSE_CHANGE*(this.#energy[high] - this.#energy[low]);

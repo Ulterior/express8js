@@ -1,5 +1,5 @@
 // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
-// rollup.config.js -- makes the files in dist, and browser/express8js.js for the demo page. Each
+// rollup.config.js -- makes the files in dist, and browser/express8js.js for the pages. Each
 // file holds all the code it needs, and each one in dist also comes minified, as .min.
 import {copyFileSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';

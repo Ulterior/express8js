@@ -2,39 +2,45 @@
 
 express8js decodes 15-second FT8 recordings and makes FT8 signals, in plain JavaScript for
 Node.js and [browsers](#browser). There is nothing to compile, and it needs no other packages.
-A [demo page](#demo-page) decodes live from a receiver.
+Two [web pages](#browser) decode live: from a sound input, or from a [KiwiSDR receiver](#live-from-a-kiwisdr) on the internet.
 
-**New in 1.1: [`--extra-deep`](#--extra-deep)** (`extraDeep` in the library) decodes signals that are
-about 1 dB weaker, and many more next to strong ones. In the 54 test recordings it finds 458 messages
-instead of 417. [Known callsigns](#known-callsigns-apriori) now help with many more signals, too.
+**Decodes signals down to about -23 dB SNR, up to about 1.8 dB weaker than the standard WSJT-X decoder does.** See
+[Sensitivity](https://github.com/Ulterior/express8c#sensitivity) of the C version, which finds the same.
+
+**New in 1.2: more signals at depth 2 and 3, and nothing gets lost.** A signal that does not decode gets a
+[second try](https://github.com/Ulterior/express8c/blob/main/OPTIMIZATIONS.md#keep-everything-and-a-second-try), a little beside its best time and
+frequency. Depth 3 and [`--extra-deep`](#--extra-deep) now keep every message that depth 2 finds. Version 1.1.1 found more because
+it no longer [misses strong signals](#why-strong-signals-were-missed).
+
+| Messages in the 54 test recordings | 1.1.0 | 1.1.1 | 1.2.0 |
+|---|---|---|---|
+| Depth 1 | 343 | 353 | 353 |
+| Depth 2 | 403 | 417 | 430 |
+| Depth 3 | 415 | 429 | 447 |
+| Depth 2, `--extra-deep` | 444 | 458 | 481 |
+| Depth 3, `--extra-deep` | 448 | 464 | 494 |
+
+**Also new in 1.2: [`browser/kiwi-sdr-skimmer`](#live-from-a-kiwisdr)**, a page that decodes live from a KiwiSDR. The page for sound
+inputs and recordings has moved to [`browser/decoder`](#sound-inputs-and-recordings).
 
 ### Why strong signals were missed
 
 It was a real bug, and WSJT-X's own code has it too. The search scores each frequency for signals starting near the
 normal time, then checks only the best 1,000. The normal band has 1,217. A strong signal starting more than 0.4 s off
-scores very badly there, so it could be among the 217 never checked. Since version 1.1.1 all of them are checked:
-
-| Messages in the 54 test recordings | Before | Now |
-|---|---|---|
-| Depth 1 | 343 | 353 |
-| Depth 2 | 403 | 417 |
-| Depth 3 | 415 | 429 |
-| Depth 2, `--extra-deep` | 444 | 458 |
-| Depth 3, `--extra-deep` | 448 | 464 |
-
-Every message found before is still found.
+scores very badly there, so it could be among the 217 never checked. Since version 1.1.1 all of them are checked.
+That found 10 to 16 more messages in the 54 test recordings and lost none.
 [More about it](https://github.com/Ulterior/express8c/blob/main/OPTIMIZATIONS.md#strong-signals-that-were-missed)
 
 ### Example and speed
 
-![The demo page: a spectrogram with 23 decoded messages, and the list of the messages](browser/screenshot.png)
+![The decoder page: a spectrogram with 25 decoded messages, and the list of the messages](browser/decoder/screenshot.png)
 
 **Decoding speed comparison** on 2 cores of an Intel Xeon server (virtual machine, 8 GB of memory, Linux x64):
 
 | Project | Depth 1 ST | Depth 2 ST | Depth 3 ST | Depth 1 MT4 | Depth 2 MT4 | Depth 3 MT4 |
 |---|---|---|---|---|---|---|
 | [express8c](https://github.com/Ulterior/express8c) (C) | 15 ms | 36 ms | 87 ms | 9 ms | 22 ms | 52 ms |
-| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 117 ms | 240 ms | 481 ms | – | – | – |
+| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 126 ms | 302 ms | 669 ms | – | – | – |
 | [express8net](https://github.com/Ulterior/express8net) (C#, .NET 10) | 48 ms | 94 ms | 162 ms | 27 ms | 54 ms | 92 ms |
 | [express8java](https://github.com/Ulterior/express8java) (Java 21) | 71 ms | 132 ms | 221 ms | 38 ms | 74 ms | 123 ms |
 | [express8rust](https://github.com/Ulterior/express8rust) (Rust) | 18 ms | 39 ms | 78 ms | 11 ms | 24 ms | 45 ms |
@@ -42,14 +48,14 @@ Every message found before is still found.
 ST is 1 thread and MT4 is 4 threads, which share the 2 cores here. The times are averages per 15-second recording over the
 54 test recordings, for the decoding alone, once the program has warmed up. express8js always uses 1 thread.
 
-express8c 1.3 finds more messages than the others: 430 instead of 417 at depth 2 and 447 instead of 429 at depth 3.
+express8c 1.3 and express8js 1.2 find more messages than the others: 430 instead of 417 at depth 2 and 447 instead of 429 at depth 3.
 
-With `--extra-deep`, which finds more messages (in express8js 458 instead of 417 at depth 2, and 464 instead of 429 at depth 3; express8c 1.3 finds 481 and 494):
+With `--extra-deep` these two find 481 messages at depth 2 and 494 at depth 3, the others 458 and 464:
 
 | Project | Depth 2 ST | Depth 3 ST | Depth 2 MT4 | Depth 3 MT4 |
 |---|---|---|---|---|
 | [express8c](https://github.com/Ulterior/express8c) (C) | 94 ms | 146 ms | 57 ms | 85 ms |
-| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 602 ms | 1152 ms | – | – |
+| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 773 ms | 1251 ms | – | – |
 | [express8net](https://github.com/Ulterior/express8net) (C#, .NET 10) | 185 ms | 319 ms | 110 ms | 179 ms |
 | [express8java](https://github.com/Ulterior/express8java) (Java 21) | 312 ms | 529 ms | 172 ms | 290 ms |
 | [express8rust](https://github.com/Ulterior/express8rust) (Rust) | 91 ms | 176 ms | 53 ms | 99 ms |
@@ -158,7 +164,7 @@ It returns an array of messages in the order they were decoded, at most 200:
 
 When you wait for an answer, most of the next message is known already. With `apriori` the
 decoder uses that to find weaker signals near `qsoFreq`. In a test with 240 signals at -22.5 dB
-it decoded 138 instead of 5, and together with `extraDeep` 215 instead of 94.
+it decoded 163 instead of 7, and together with `extraDeep` 217 instead of 132.
 
 ```js
 decoder.decode(samples, {apriori: true, myCall: 'LY1H', hisCall: 'K1ABC', qsoFreq: 1210, qsoState: 3});
@@ -200,9 +206,32 @@ parentPort.on('message', samples => parentPort.postMessage(decoder.decode(sample
 
 ## Browser
 
-### Demo page
+The [release](https://github.com/Ulterior/express8js/releases) and this repository have two pages in the folder `browser`. Keep the
+folder together: both use the files next to them.
 
-`browser/index.html` is an FT8 decoder in one page. Everything runs in the browser, and no sound
+### Live from a KiwiSDR
+
+![The KiwiSDR page: the slot being received, and the messages of the last ones](browser/kiwi-sdr-skimmer/screenshot.png)
+
+`browser/kiwi-sdr-skimmer/index.html` decodes live from a [KiwiSDR](http://kiwisdr.com), a receiver that its owner shares on the
+internet. It needs no radio, no sound card and no server: the browser connects to the receiver by itself. Double-click the file, enter the
+frequency in kHz (FT8 on 20 m is 14074) and press *Start*.
+
+- **Receiver:** give an address, or leave it empty for any of the 823 in the list. While it runs, the list shows the one in use,
+  and you can pick another one there. *Next* takes one at random. If a receiver is full, wants a password or stops, the page goes on to another one.
+- **cf and bw:** centre and width of the passband in Hz.
+- **Late sound:** what a receiver and the network delay is found from the messages and corrected, after the first ones were decoded.
+- **The list** is `kiwi_receivers.js`, one address per line. The page remembers your settings.
+- **It does not work from a page with `https`**, such as GitHub Pages: browsers do not let those connect to receivers, which have only
+  `http`. Open it from a folder, or from a web server with `http`.
+- The clock of the computer must be right to within about a second.
+
+The page was tested in Chromium with a stand-in for the receiver, which is where the picture comes from; it plays recordings. `kiwi.js` is
+the connection to the receiver by itself, for your own page.
+
+### Sound inputs and recordings
+
+`browser/decoder/index.html` is an FT8 decoder in one page. Everything runs in the browser, and no sound
 leaves the computer. It can use:
 
 - **the microphone** or another sound input, for a receiver connected to the computer
@@ -214,7 +243,7 @@ leaves the computer. It can use:
 Double-click the file to open it, or put it on a web server. With HTTP the browser allows the
 microphone and tab sound only on `localhost`; anywhere else use HTTPS. To host it with GitHub
 Pages, choose *Settings → Pages → Deploy from a branch*, `main`, `/ (root)`. The page is then at
-`https://<user>.github.io/express8js/browser/`.
+`https://<user>.github.io/express8js/browser/decoder/`.
 
 The clock of the computer must be right to within about a second. Sound that arrives late, as from
 a WebSDR, has the same effect as a clock that is fast. In the test recordings, a delay of up to
@@ -251,7 +280,7 @@ const samples = resampler.process(piece);            // one channel, as a Float3
 
 ## Files to download
 
-Each of these files holds all the code it needs. They are attached to each
+Each of these files holds all the code it needs, and the folder `browser` holds the two [pages](#browser). They are attached to each
 [release](https://github.com/Ulterior/express8js/releases), and in the folder `dist` of the npm
 package. Each one also comes minified, about 60% smaller, as `express8js.min.js` and so on.
 
@@ -265,7 +294,7 @@ package. Each one also comes minified, about 60% smaller, as `express8js.min.js`
 | `express8js-encode.mjs` | The [encoder program](#encoder-program) |
 
 To make them from the source code, run `npm install` once and `npm run build` after each change.
-That also updates `browser/express8js.js`.
+That also updates `browser/express8js.js`, which both pages use.
 
 ## Decoder program
 
@@ -303,46 +332,48 @@ standard error.
 
 | Depth | How it works | Decodes in the 54 test recordings | Time per recording |
 |---|---|---|---|
-| 1 | One stage, basic error correction | 353 | 117 ms |
-| 2 | Three stages, stronger error correction | 417 | 240 ms |
-| 3 | As 2, but also tries weaker candidates and harder error correction | 429 | 481 ms |
-| 2 `--extra-deep` | As 2, and follows the phase of the signals, see [below](#--extra-deep) | 458 | 602 ms |
-| 3 `--extra-deep` | As 3, follows the phase too, and searches one more round | 464 | 1152 ms |
+| 1 | One stage, basic error correction | 353 | 126 ms |
+| 2 | Three stages, stronger error correction, a second try for signals that do not decode | 430 | 302 ms |
+| 3 | All of depth 2, then weaker candidates and harder error correction on what is left | 447 | 669 ms |
+| 2 `--extra-deep` | All of depth 2, then follows the phase of the signals that are left, see [below](#--extra-deep) | 481 | 773 ms |
+| 3 `--extra-deep` | The same, and tries harder | 494 | 1251 ms |
 
 The times are for a decoder that stays in memory, on the server described at the top.
 
 ### `--extra-deep`
 
-Decodes signals that are about 1 dB weaker, and many more next to strong ones, but takes
-2 to 2.5 times as long. The normal soft decisions compare tones within groups of up to 3
-symbols. With this option the decoder follows the phase and strength of a signal through
-all 79 symbols. It also refines the timing of the signals that it subtracts, and at depth 3
-it repeats the later stages once more, in another way, to find what is left.
+Decodes signals that are 0.8 to 1.4 dB weaker than depth 2 does, and many more next to strong ones, but takes
+about 2.5 times as long. It works in three steps:
+
+1. It runs the normal decoder at depth 2 and keeps every message, so nothing it finds can get lost.
+2. It takes these signals out of the recording with refined timing, and looks at what is left in another way. The normal
+   soft decisions compare tones within groups of up to 3 symbols. Now the decoder follows the phase and strength of a signal
+   through all 79 symbols.
+3. If a signal is there but does not decode, it gets a second try here, too, 5 or 10 ms beside the best time. At depth 3 there
+   are more tries, up to 15 ms and 0.5 Hz beside it.
 
 Synthetic signals at depth 2, each decoded with and without the option:
 
 | | Without | `--extra-deep` | Gain |
 |---|---|---|---|
-| Plain noise | 46.5% | 66.6% | +1.2 dB |
-| Slow fading | 73.3% | 81.0% | +1.1 dB |
-| Fast fading | 72.7% | 78.6% | +0.8 dB |
-| Drift up to ±2 Hz | 58.9% | 69.3% | +0.8 dB |
-| Noise pulses | 69.8% | 79.1% | +1.3 dB |
-| Next to a strong signal | 65.2% | 79.2% | – |
-| Busy band | 69.1% | 75.3% | – |
+| Plain noise | 53.4% | 75.9% | +1.4 dB |
+| Slow fading | 76.9% | 84.0% | +1.0 dB |
+| Fast fading | 75.7% | 81.2% | +0.8 dB |
+| Drift up to ±2 Hz | 62.9% | 73.8% | +0.9 dB |
+| Noise pulses | 71.1% | 81.0% | +1.4 dB |
+| Next to a strong signal | 67.4% | 82.1% | – |
+| Busy band | 69.8% | 76.9% | – |
 
-- In the 54 test recordings it finds 42 more messages at depth 2 and loses 1. At depth 3 it finds 35
-  more and loses none.
+- In the 54 test recordings it finds 51 more messages than depth 2 and loses none. With depth 3 it finds 64 more.
 - It works at depth 2 and 3. If you give no depth, the program uses depth 2.
-- It can lose a signal that the normal decoder finds, but that is rare: of 37,244 synthetic signals
-  it gained 4,085 and lost 36.
-- False decodes in 2,550 synthetic recordings: 9 at depth 2 instead of 3, and 13 at depth 3
-  instead of 9. In 6,000 recordings of noise alone there were none.
-- `--refine-fix` of earlier versions (`refineFix` in the library) still works by itself. It is the
-  last part of `--extra-deep` at depth 3.
+- Of 34,027 synthetic signals it gained 3,482 at depth 2 and 3,964 at depth 3, and lost none that depth 2 finds. A signal
+  that only depth 3 without the option finds can be missing, but that is rare.
+- False decodes in these 2,450 synthetic recordings: 6 at depth 2 instead of 4, and 8 at depth 3 instead of 10. In
+  6,000 recordings of noise alone there were none.
+- `--refine-fix` of earlier versions (`refineFix` in the library) still works at depth 2. Depth 3 and `--extra-deep` include it.
 
 The synthetic signals were measured with the C version, which gives the same results in all 54 test
-recordings. Its [OPTIMIZATIONS.md](https://github.com/Ulterior/express8c/blob/main/OPTIMIZATIONS.md#extra-deep-decoding)
+recordings. Its [OPTIMIZATIONS.md](https://github.com/Ulterior/express8c/blob/main/OPTIMIZATIONS.md#keep-everything-and-a-second-try)
 has the method and all measurements.
 
 ### Hashed callsigns
@@ -446,8 +477,8 @@ npm test
 ```
 
 The tests decode the 54 recordings in `test/recordings` at depth 2 and 3 and compare them with the
-reference results in `test/expected`, which are those of express8c 1.2.1. They also send every form of message through the encoder and back, and check
-the programs, and the built files if there are any. Tested with Node.js 18, 20 and 22.
+reference results in `test/expected`, which are those of express8c 1.3.0. They also send every form of message through the encoder and back, and check
+the programs, the connection to a KiwiSDR, and the built files if there are any. Tested with Node.js 18, 20 and 22.
 
 `src/constants.js` holds the constants: protocol values, decoder settings, message fields and exit
 codes.

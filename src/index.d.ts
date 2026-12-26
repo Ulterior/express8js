@@ -13,7 +13,7 @@ export interface DecodeOptions {
   qsoFreq?: number;
   /** decode weaker signals; takes longer, needs depth 2 or 3; default false */
   extraDeep?: boolean;
-  /** repeat the last stages with a corrected time refinement, which only adds messages; part of extraDeep at depth 3; default false */
+  /** at depth 2, one more stage with a corrected time refinement, which only adds messages; default false */
   refineFix?: boolean;
   /** use what is known about the contact to decode weaker signals; default false */
   apriori?: boolean;

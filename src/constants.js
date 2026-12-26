@@ -133,6 +133,12 @@ export const SYNC_REJECT = 6;              // with at most this many good sync s
 export const SYNC_WEAK = 10;               // with at most this many it needs SNR_MIN
 export const LLR_SETS = 4;                 // sets of soft bits: 1, 2, 3 symbols, ratios
 export const LLR_SCALE = 2.83;
+// Second try of a signal that did not decode, a little beside the best time and frequency of its sync symbols: steps of
+// 5 ms and of SECOND_TRY_HZ. The first SECOND_TRIES at depth 2, all at depth 3.
+export const SYNC_SECOND_TRY = 10;         // least number of good sync symbols
+export const SECOND_TRIES = 4;
+export const SECOND_TRY_HZ = 0.25;
+export const SECOND_TRY_STEPS = [[-1, 0], [1, 0], [0, -1], [0, 1], [-2, 0], [2, 0], [0, -2], [0, 2]];
 export const LLR_LIMIT = 3.0e38;           // anything larger is no number
 export const MAX_HARD_ERRORS = 36;
 export const SNR_MIN = -24;                // dB
@@ -188,6 +194,8 @@ export const TRACK_FEEDBACK = 0.8;         //   ... and the share of it that is 
 export const TRACK_FEEDBACK_MAX = 8;
 export const TRACK_KNOWN = 20;             // log-likelihood ratio of a bit that is known a priori
 export const TRACK_OSD_TRIES = 2;
+export const TRACK_TRIES = 3;              // second tries, as above: at depth 2; all of these at depth 3
+export const TRACK_TRY_STEPS = [[-1, 0], [1, 0], [-2, 0], [2, 0], [-3, 0], [3, 0], [0, -1], [0, 1], [0, -2], [0, 2]];
 export const TRACK_UNLIKELY = 5;           // models this much (e^5) less likely than the best are left out
 export const TRACK_SNR_MIN = 0.5;          // signal to noise in a tone is taken as at least this ...
 export const TRACK_SNR_MAX = 40;           //   ... and at most this

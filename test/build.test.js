@@ -37,9 +37,9 @@ function runScript(path) {
   return context.express8js;
 }
 
-test('the file of the demo page', () => check(runScript(at('../browser/express8js.js')), browser));
+test('the file of the pages', () => check(runScript(at('../browser/express8js.js')), browser));
 
-test('the file of the demo page is up to date', {skip}, () => {
+test('the file of the pages is up to date', {skip}, () => {
   assert.ok(readFileSync(at('../browser/express8js.js')).equals(readFileSync(join(dist, 'express8js.js'))), 'run "npm run build"');
 });
 
