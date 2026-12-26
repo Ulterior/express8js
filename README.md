@@ -2,7 +2,10 @@
 
 express8js decodes 15-second FT8 recordings and makes FT8 signals, in plain JavaScript for
 Node.js and [browsers](#browser). There is nothing to compile, and it needs no other packages.
-Two [web pages](#browser) decode live: from a sound input, or from a [KiwiSDR receiver](#live-from-a-kiwisdr) on the internet.
+Two [web pages](#browser) decode live. Try them, there is nothing to install:
+
+- **[FT8 decoder](https://ulterior.github.io/express8js/browser/decoder/)**: from a sound input, another browser tab or a recording
+- **[KiwiSDR FT8 decoder](https://ulterior.github.io/express8js/browser/kiwi-sdr-skimmer/)**: from a KiwiSDR receiver on the internet
 
 **Decodes signals down to about -23 dB SNR, up to about 1.8 dB weaker than the standard WSJT-X decoder does.** See
 [Sensitivity](https://github.com/Ulterior/express8c#sensitivity) of the C version, which finds the same.
@@ -255,10 +258,13 @@ The page was tested in Chromium 158, but not in Firefox and Safari.
 
 ### GitHub Pages
 
-Both pages work there. In your fork choose *Settings → Pages → Deploy from a branch*, `main`, `/ (root)`. They are then at
+Both pages are online there:
 
-- `https://<user>.github.io/express8js/browser/decoder/`
-- `https://<user>.github.io/express8js/browser/kiwi-sdr-skimmer/`
+- https://ulterior.github.io/express8js/browser/decoder/
+- https://ulterior.github.io/express8js/browser/kiwi-sdr-skimmer/
+
+To host them yourself, choose *Settings → Pages → Deploy from a branch*, `main`, `/ (root)` in your fork. They are then at the same
+addresses with your user name instead of `ulterior`.
 
 ### In your own page
 
