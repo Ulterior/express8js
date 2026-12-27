@@ -386,13 +386,14 @@ function trackKnown(message) {
 
 /** Is this message a much better explanation of the recording than a random one? The error correction finds some codeword
  * near any soft bits if it searches long enough. Among 2^77 messages one is by chance better than the average by a factor of
- * 2^77, so a real one has to be better than that; by less if some bits were known. */
-function believable(tones, known) {
+ * 2^77, so a real one has to be better than that; by less if some bits were known. slack: a real one between strong
+ * neighbours can miss that by a little. */
+function believable(tones, known, slack) {
   const unknown = known ? known.subarray(0, C.MSG_BITS).filter(k => !k).length : C.MSG_BITS;
   prepare(tonePower, ampR, ampI, tones);
   const message = track(ALL_MODELS, tones, null, null), any = track(ALL_MODELS, null, null, null);
   prepare(tonePower, ampR, ampI);          // as it was
-  return message - any - Math.LN2*unknown >= -C.TRACK_CHECK_SLACK - C.TRACK_CHECK_SHARE*any;
+  return message - any - Math.LN2*unknown >= -slack - C.TRACK_CHECK_SHARE*any;
 }
 
 /** Signal-to-noise ratio in dB. noise: power of the noise in a bin of the sync search */
@@ -409,12 +410,17 @@ const SETS_NORMAL = [0, 1, 2, 3], SETS_EXTRA = [0, C.TRACK_LLR], SETS_EXTRA_DEEP
 const SETS_SHIFTED = [1, 2];               // a small change of frequency only matters over 2 or 3 symbols
 
 /** The error correction has found a codeword, in word: is it a message? Returns the signal, null if not, or TOO_WEAK if other
- * soft bits will not help. What only depth 3 or a second try finds is checked more strictly. apriori: see aprioriMessages */
+ * soft bits will not help. What only depth 3 or a second try finds is checked more strictly. So is a free text, because any random bits are
+ * one. apriori: see aprioriMessages */
 function accept(found, {freq, time, good}, apriori, second, noise, {depth, extraDeep, calls}) {
   const bits = word.slice(0, C.MSG_BITS);
   if (unpack(bits, calls, {learn: false}) === null) return null;
-  const tones = tonesOf(bits), snr = snrOf(tones, noise), strict = extraDeep || second || depth === C.DEPTH_DEEP;
-  if (strict && found.errors > C.TRACK_CHECK_ERRORS && !believable(tones, apriori && apriori.known)) return null;
+  const tones = tonesOf(bits), snr = snrOf(tones, noise);
+  if (found.errors > C.TRACK_CHECK_ERRORS) {
+    const {i3, n3} = messageType(bits), freeText = i3 === C.I3_N3 && (n3 === C.N3_FREE_TEXT || n3 === C.N3_TELEMETRY);
+    const strict = freeText || extraDeep || second || depth === C.DEPTH_DEEP;
+    if (strict && !believable(tones, apriori && apriori.known, freeText && !extraDeep ? C.TRACK_CHECK_SLACK_TEXT : C.TRACK_CHECK_SLACK)) return null;
+  }
   if (good <= C.SYNC_WEAK && snr < C.SNR_MIN) return TOO_WEAK;
   return {bits, tones, freq, time, snr: Math.max(snr, C.SNR_MIN), ...found, ap: apriori ? apriori.type : 0};
 }

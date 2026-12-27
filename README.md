@@ -13,7 +13,8 @@ Two [web pages](#browser) decode live. Try them, there is nothing to install:
 **New in 1.3: [`--extra-deep`](#--extra-deep) finds more, again without losing anything.** It copes better with other stations in the
 way, and finds stations almost on top of a stronger one. A `*` marks what only it finds. `--cty.dat` adds the
 [country of the caller](#country-of-the-caller), and `--json` prints the messages as [JSON](#json). The two [pages](#browser) use that
-JSON, and have a checkbox for the country.
+JSON, and have a checkbox for the country. 1.3.1 shows fewer
+[false free texts](https://github.com/Ulterior/express8c/blob/main/OPTIMIZATIONS.md#false-free-texts) such as `4B+HUILPVLMHG`, also on the pages.
 
 **New in 1.2: more signals at depth 2 and 3, and nothing gets lost.** A signal that does not decode gets a
 [second try](https://github.com/Ulterior/express8c/blob/main/OPTIMIZATIONS.md#keep-everything-and-a-second-try), a little beside its best time and

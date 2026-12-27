@@ -1,4 +1,4 @@
-/*! express8js 1.3.0, FT8 decoder and encoder. Copyright (C) 2026 Leo, LY1H. License: GPL-3.0-only.
+/*! express8js 1.3.1, FT8 decoder and encoder. Copyright (C) 2026 Leo, LY1H. License: GPL-3.0-only.
  * Source code, license and credits: https://github.com/Ulterior/express8js */
 var createExpress8js = () => {
 var library = (function (exports) {
@@ -223,6 +223,8 @@ var library = (function (exports) {
   // a message with many errors has to explain the recording better than chance, less a margin, as no
   // model of the channel is exact: this much, and this share of the evidence for a signal
   const TRACK_CHECK_ERRORS = 24;
+  const TRACK_CHECK_SLACK = 10;
+  const TRACK_CHECK_SLACK_TEXT = 5; // the same for a free text or telemetry, but not with the tracker
   const TRACK_CHECK_SHARE = 0.01;
 
   // a-priori decoding: the types of known message
@@ -957,6 +959,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     TRACK_CALM: TRACK_CALM,
     TRACK_CHECK_ERRORS: TRACK_CHECK_ERRORS,
     TRACK_CHECK_SHARE: TRACK_CHECK_SHARE,
+    TRACK_CHECK_SLACK: TRACK_CHECK_SLACK,
+    TRACK_CHECK_SLACK_TEXT: TRACK_CHECK_SLACK_TEXT,
     TRACK_FAST: TRACK_FAST,
     TRACK_FEEDBACK: TRACK_FEEDBACK,
     TRACK_FEEDBACK_MAX: TRACK_FEEDBACK_MAX,
@@ -2791,13 +2795,14 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   /** Is this message a much better explanation of the recording than a random one? The error correction finds some codeword
    * near any soft bits if it searches long enough. Among 2^77 messages one is by chance better than the average by a factor of
-   * 2^77, so a real one has to be better than that; by less if some bits were known. */
-  function believable(tones, known) {
+   * 2^77, so a real one has to be better than that; by less if some bits were known. slack: a real one between strong
+   * neighbours can miss that by a little. */
+  function believable(tones, known, slack) {
     const unknown = known ? known.subarray(0, MSG_BITS).filter(k => !k).length : MSG_BITS;
     prepare(tonePower, ampR$1, ampI$1, tones);
     const message = track(ALL_MODELS, tones, null, null), any = track(ALL_MODELS, null, null, null);
     prepare(tonePower, ampR$1, ampI$1);          // as it was
-    return message - any - Math.LN2*unknown >= -10 - TRACK_CHECK_SHARE*any;
+    return message - any - Math.LN2*unknown >= -slack - TRACK_CHECK_SHARE*any;
   }
 
   /** Signal-to-noise ratio in dB. noise: power of the noise in a bin of the sync search */
@@ -2814,12 +2819,17 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   const SETS_SHIFTED = [1, 2];               // a small change of frequency only matters over 2 or 3 symbols
 
   /** The error correction has found a codeword, in word: is it a message? Returns the signal, null if not, or TOO_WEAK if other
-   * soft bits will not help. What only depth 3 or a second try finds is checked more strictly. apriori: see aprioriMessages */
+   * soft bits will not help. What only depth 3 or a second try finds is checked more strictly. So is a free text, because any random bits are
+   * one. apriori: see aprioriMessages */
   function accept(found, {freq, time, good}, apriori, second, noise, {depth, extraDeep, calls}) {
     const bits = word.slice(0, MSG_BITS);
     if (unpack(bits, calls, {learn: false}) === null) return null;
-    const tones = tonesOf(bits), snr = snrOf(tones, noise), strict = extraDeep || second || depth === DEPTH_DEEP;
-    if (strict && found.errors > TRACK_CHECK_ERRORS && !believable(tones, apriori && apriori.known)) return null;
+    const tones = tonesOf(bits), snr = snrOf(tones, noise);
+    if (found.errors > TRACK_CHECK_ERRORS) {
+      const {i3, n3} = messageType(bits), freeText = i3 === I3_N3 && (n3 === N3_FREE_TEXT || n3 === N3_TELEMETRY);
+      const strict = freeText || extraDeep || second || depth === DEPTH_DEEP;
+      if (strict && !believable(tones, apriori && apriori.known, freeText && !extraDeep ? TRACK_CHECK_SLACK_TEXT : TRACK_CHECK_SLACK)) return null;
+    }
     if (good <= SYNC_WEAK && snr < SNR_MIN$1) return TOO_WEAK;
     return {bits, tones, freq, time, snr: Math.max(snr, SNR_MIN$1), ...found, ap: apriori ? apriori.type : 0};
   }

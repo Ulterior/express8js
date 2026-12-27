@@ -218,6 +218,7 @@ export const TRACK_ALL = 25;               // with all models
 // model of the channel is exact: this much, and this share of the evidence for a signal
 export const TRACK_CHECK_ERRORS = 24;
 export const TRACK_CHECK_SLACK = 10;
+export const TRACK_CHECK_SLACK_TEXT = 5; // the same for a free text or telemetry, but not with the tracker
 export const TRACK_CHECK_SHARE = 0.01;
 
 // a-priori decoding: the types of known message
