@@ -31,6 +31,23 @@ test('encode, then decode with a picture and a callsign file', () => {
   assert.equal(inflateSync(png.subarray(start + 4, start + 4 + png.readUInt32BE(start - 4))).length, (width + 1)*height);
 });
 
+test('JSON, countries and the mark of extra deep', () => {
+  const recording = at('recordings/240822_182015.wav'), lines = (...args) => run('decode', [recording, '2', '--extra-deep', ...args]).stdout.trim().split('\n');
+  const plain = lines(), withCountry = lines('--cty.dat'), json = lines('--json').map(line => JSON.parse(line)), full = lines('--json', '--cty.dat');
+  assert.match(plain.at(-1), /, 8, <\.\.\.> OM8GT KN08, [\d.]+, -8\*, 1\.0, 481\.2, 0, [\d.]+$/);
+  assert.deepEqual(withCountry.map(line => line.split(', ').at(-1)), ['country', 'European Russia', 'England', 'European Russia', 'Denmark', 'European Russia',
+    'European Russia', 'Austria', 'European Russia', 'Slovak Republic']);
+  assert.deepEqual(withCountry.map(line => line.slice(0, line.lastIndexOf(', '))), plain);
+  assert.deepEqual(json.map(({file, index, message, snr, extra_deep: extra}) => [file, String(index), message, `${snr}${extra ? '*' : ''}`]),
+    plain.slice(1).map(line => line.split(', ')).map(l => [l[0], l[1], l[2], l[4]]));
+  assert.equal(full.length, 9);
+  assert.ok(full[1].endsWith('"extra_deep": false, "caller": {"callsign": "G0FHM", "country": "England", "prefix": "G", "continent": "EU", "cq_zone": 14, '
+    + '"itu_zone": 27, "latitude": 52.77, "longitude": -1.47, "utc_offset": 0, "wae_only": false}}'), full[1]);
+  assert.equal(run('decode', [recording, `--cty.dat=${file('missing.dat')}`]).status, 1);
+  writeFileSync(file('silent.wav'), readFileSync(recording).fill(0, 44));
+  assert.equal(run('decode', [file('silent.wav'), '2', '--json']).stdout, '');
+});
+
 test('many messages', () => {
   const input = 'CQ G0ABC IO91\r\n\nK1ABC W9XYZ -05\n';
   assert.equal(run('encode', ['multift8', '-c', '-r', '12000', '-b', '1000', '--spacing', '100', file('many.wav'), '-'], {input}).status, 0);

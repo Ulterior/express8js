@@ -10,18 +10,23 @@ Two [web pages](#browser) decode live. Try them, there is nothing to install:
 **Decodes signals down to about -23 dB SNR, up to about 1.8 dB weaker than the standard WSJT-X decoder does.** See
 [Sensitivity](https://github.com/Ulterior/express8c#sensitivity) of the C version, which finds the same.
 
+**New in 1.3: [`--extra-deep`](#--extra-deep) finds more, again without losing anything.** It copes better with other stations in the
+way, and finds stations almost on top of a stronger one. A `*` marks what only it finds. `--cty.dat` adds the
+[country of the caller](#country-of-the-caller), and `--json` prints the messages as [JSON](#json). The two [pages](#browser) use that
+JSON, and have a checkbox for the country.
+
 **New in 1.2: more signals at depth 2 and 3, and nothing gets lost.** A signal that does not decode gets a
 [second try](https://github.com/Ulterior/express8c/blob/main/OPTIMIZATIONS.md#keep-everything-and-a-second-try), a little beside its best time and
 frequency. Depth 3 and [`--extra-deep`](#--extra-deep) now keep every message that depth 2 finds. Version 1.1.1 found more because
 it no longer [misses strong signals](#why-strong-signals-were-missed).
 
-| Messages in the 54 test recordings | 1.1.0 | 1.1.1 | 1.2.0 |
-|---|---|---|---|
-| Depth 1 | 343 | 353 | 353 |
-| Depth 2 | 403 | 417 | 430 |
-| Depth 3 | 415 | 429 | 447 |
-| Depth 2, `--extra-deep` | 444 | 458 | 481 |
-| Depth 3, `--extra-deep` | 448 | 464 | 494 |
+| Messages in the 54 test recordings | 1.1.0 | 1.1.1 | 1.2.0 | 1.3.0 |
+|---|---|---|---|---|
+| Depth 1 | 343 | 353 | 353 | 353 |
+| Depth 2 | 403 | 417 | 430 | 430 |
+| Depth 3 | 415 | 429 | 447 | 447 |
+| Depth 2, `--extra-deep` | 444 | 458 | 481 | 490 |
+| Depth 3, `--extra-deep` | 448 | 464 | 494 | 501 |
 
 1.2.1 fixes the connection to about half of the KiwiSDR receivers, those at `proxy.kiwisdr.com`, and makes the KiwiSDR page work on
 [GitHub Pages](#github-pages).
@@ -62,12 +67,12 @@ ST is 1 thread and MT4 is 4 threads, which share the 2 cores here. The times are
 
 All find the same messages: 430 at depth 2 and 447 at depth 3.
 
-With `--extra-deep` express8c 1.4 finds 490 at depth 2 and 500 at depth 3, the others 481 and 494:
+With `--extra-deep` express8c and express8js find 490 at depth 2 and 501 at depth 3, the others 481 and 494:
 
 | Project | Depth 2 ST | Depth 3 ST | Depth 2 MT4 | Depth 3 MT4 |
 |---|---|---|---|---|
 | [express8c](https://github.com/Ulterior/express8c) (C) | 144 ms | 229 ms | 85 ms | 130 ms |
-| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 773 ms | 1251 ms | – | – |
+| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 1200 ms | 1970 ms | – | – |
 | [express8net](https://github.com/Ulterior/express8net) (C#, .NET 10) | 217 ms | 307 ms | 124 ms | 169 ms |
 | [express8java](https://github.com/Ulterior/express8java) (Java 21) | 377 ms | 559 ms | 210 ms | 303 ms |
 | [express8rust](https://github.com/Ulterior/express8rust) (Rust) | 114 ms | 181 ms | 64 ms | 101 ms |
@@ -169,6 +174,7 @@ It returns an array of messages in the order they were decoded, at most 200:
 | `sync` | Strength of the synchronisation tones relative to the noise |
 | `quality` | Near 1 is a clean decode, near 0 or negative is marginal and more likely false |
 | `ap` | Type of a-priori information used, 0 if none |
+| `extraDeep` | `true` if only the extra deep steps found it |
 
 `decode(samples, options)` does the same with a new decoder each time.
 
@@ -176,7 +182,7 @@ It returns an array of messages in the order they were decoded, at most 200:
 
 When you wait for an answer, most of the next message is known already. With `apriori` the
 decoder uses that to find weaker signals near `qsoFreq`. In a test with 240 signals at -22.5 dB
-it decoded 138 instead of 10, and together with `extraDeep` 215 instead of 149.
+it decoded 138 instead of 10, and together with `extraDeep` 215 instead of 150.
 
 ```js
 decoder.decode(samples, {apriori: true, myCall: 'LY1H', hisCall: 'K1ABC', qsoFreq: 1210, qsoState: 3});
@@ -199,12 +205,15 @@ decoder.decode(samples, {apriori: true, myCall: 'LY1H', hisCall: 'K1ABC', qsoFre
 | `resample(samples, from, to)` | Changes the sample rate, to 12000 if `to` is left out |
 | `new Resampler(from, to)` | The same for sound that arrives in pieces, see [Browser](#browser) |
 | `spectrogramPng(samples, messages, decoder.sync, settings)` | A [picture](#spectrogram) as a PNG file. Node.js only. |
+| `messageJson(message, about, countries)` | A message as a line of [JSON](#json), as the program prints it. `about` goes in front, for example `{file, index}`; `countries` adds the caller. |
+| `new Countries(text)`, `countries.find(callsign)` | Country, zones and position of a callsign. `text` is the content of [cty.dat](#country-of-the-caller). |
+| `senderOf(message)` | The callsign of the station that sends a message, or `null` |
 | `drawSpectrogram(…)` | The same as `{width, height, pixels, palette, levels}` |
 | `decoder.calls.toString()`, `decoder.calls.load(text)` | Save and load the [callsigns](#hashed-callsigns) |
 
 - `encode` and `messageTones` throw a `MessageError` if FT8 cannot send the text exactly. Its
   `sent` is what a receiver would show.
-- Decoding takes a few tenths of a second, or about a second with `extraDeep` at depth 3, during which your program does nothing else. In a
+- Decoding takes a few tenths of a second, or up to about two seconds with `extraDeep` at depth 3, during which your program does nothing else. In a
   server or an interactive program, do it in a worker thread:
 
 ```js
@@ -221,8 +230,12 @@ parentPort.on('message', samples => parentPort.postMessage(decoder.decode(sample
 The [release](https://github.com/Ulterior/express8js/releases) and this repository have two pages in the folder `browser`. Keep the
 folder together: both use the files next to them.
 
-Both show the messages of the last slot, with the numbers they have in the picture. The country is that of the station that sends the
-message, from [cty.dat](https://www.country-files.com) by Jim Reisert AD1C. When there is a newer `cty.dat`, `node tools/country_list.mjs cty.dat` in this repository makes the list `browser/country_list.js` again.
+Both show the messages of the last slot, with the numbers they have in the picture. A `*` after the strength marks what only extra deep
+found. The checkbox *country* shows the country of the station that sends a message; point at a message for its zones and local time.
+
+The decoder runs in a worker, which sends the messages as the [JSON](#json) that the program prints with `--json`, and with the
+checkbox on, `--cty.dat`. The countries are from [cty.dat](https://www.country-files.com) by Jim Reisert AD1C. For a newer one, replace the
+file `cty.dat` in this repository and run `node tools/cty.mjs`, which makes `browser/cty.js`.
 
 ### Live from a KiwiSDR
 
@@ -315,7 +328,7 @@ package. Each one also comes minified, about 60% smaller, as `express8js.min.js`
 | `express8js.browser.mjs` | `import` in browsers |
 | `express8js.mjs` | `import` in Node.js |
 | `express8js.cjs` | `require` in Node.js |
-| `express8js-decode.mjs` | The [decoder program](#decoder-program): `node express8js-decode.mjs slot.wav 2` |
+| `express8js-decode.mjs` | The [decoder program](#decoder-program): `node express8js-decode.mjs slot.wav 2`. For `--cty.dat` it needs `cty.dat` next to it. |
 | `express8js-encode.mjs` | The [encoder program](#encoder-program) |
 
 To make them from the source code, run `npm install` once and `npm run build` after each change.
@@ -324,7 +337,7 @@ That also updates `browser/express8js.js`, which both pages use.
 ## Decoder program
 
 ```
-express8js-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--extra-deep]
+express8js-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--extra-deep] [--json] [--cty.dat[=FILE]]
 ```
 
 | Argument | Default | Meaning |
@@ -335,8 +348,11 @@ express8js-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--extra-deep]
 | `--png` | off | Draw a [spectrogram](#spectrogram) next to the WAV, with the extension `.png` |
 | `--png=FILE` | off | Draw it to `FILE` |
 | `--extra-deep` | off | Decode weaker signals; takes longer, see [below](#--extra-deep) |
+| `--json` | off | Print each message as a [JSON](#json) object |
+| `--cty.dat` | off | Add the [country of the caller](#country-of-the-caller) |
+| `--cty.dat=FILE` | off | The same with your own `cty.dat` |
 
-The two `--` options can stand anywhere. The others go by position, so to give a callsign
+The `--` options can stand anywhere. The others go by position, so to give a callsign
 file you must also give the depth. **The default depth of the program is 1, that of the library
 is 2.**
 
@@ -350,8 +366,42 @@ sox input.wav -r 12000 -c 1 -b 16 slot.wav
 
 One line per message goes to standard output, after a header line. The columns are the fields
 of the [library](#decoderdecodesamples-options); `dr` is `dt`, `nap` is `ap` and `qual` is
-`quality`. At most 128 messages are printed. The line `elapsed ...` and all error messages go to
-standard error.
+`quality`. A `*` after the `SNR`, like `-24*`, marks messages that only [`--extra-deep`](#--extra-deep) found. At most 128 messages are
+printed. The line `elapsed ...` and all error messages go to standard error.
+
+### JSON
+
+With `--json` each message is a JSON object on a line of its own, without a header line. If no message was found, nothing is printed:
+
+```sh
+node bin/decode.js test/recordings/240822_182015.wav 2 --json
+```
+
+```
+{"file": "test/recordings/240822_182015.wav", "index": 0, "message": "UA3LID RW3DW KO84", "snr": 4, "dt": 0.5, "freq": 908.9, "sync": 85.9, "quality": 1.00, "extra_deep": false}
+```
+
+`extra_deep` is true where the other output has a `*`.
+
+### Country of the caller
+
+`--cty.dat` adds a last column with the country of the station that sends the message. It is empty if the country or the sender is
+unknown, as in `<...>`:
+
+```
+test/recordings/240822_182015.wav, 1, CQ G0FHM JO02, 26.4, 0, 0.5, 577.6, 0, 1.00, England
+```
+
+With `--json` it adds more about the caller:
+
+```
+{"file": "test/recordings/240822_182015.wav", "index": 1, "message": "CQ G0FHM JO02", …, "caller": {"callsign": "G0FHM", "country": "England", "prefix": "G", "continent": "EU", "cq_zone": 14, "itu_zone": 27, "latitude": 52.77, "longitude": -1.47, "utc_offset": 0, "wae_only": false}}
+```
+
+Latitude north and longitude east are positive, `utc_offset` is in hours ahead of UTC, and `wae_only` is true if only the Worked All
+Europe award counts it as a country. If the country is unknown, `caller` has only the callsign; if the sender is unknown, there is no `caller`.
+
+The list is [cty.dat](https://www.country-files.com), next to the program. For a newer one, replace it or give `--cty.dat=FILE`.
 
 ### Depth
 
@@ -360,45 +410,48 @@ standard error.
 | 1 | One stage, basic error correction | 353 | 126 ms |
 | 2 | Three stages, stronger error correction, a second try for signals that do not decode | 430 | 302 ms |
 | 3 | All of depth 2, then weaker candidates and harder error correction on what is left | 447 | 669 ms |
-| 2 `--extra-deep` | All of depth 2, then follows the phase of the signals that are left, see [below](#--extra-deep) | 481 | 773 ms |
-| 3 `--extra-deep` | The same, and tries harder | 494 | 1251 ms |
+| 2 `--extra-deep` | All of depth 2, then follows the phase of the signals that are left, see [below](#--extra-deep) | 490 | 1200 ms |
+| 3 `--extra-deep` | The same, and tries harder | 501 | 1970 ms |
 
 The times are for a decoder that stays in memory, on the server described at the top.
 
 ### `--extra-deep`
 
 Decodes signals that are 0.8 to 1.4 dB weaker than depth 2 does, and many more next to strong ones, but takes
-about 2.5 times as long. It works in three steps:
+about 4 times as long. It works in four steps:
 
 1. It runs the normal decoder at depth 2 and keeps every message, so nothing it finds can get lost.
 2. It takes these signals out of the recording with refined timing, and looks at what is left in another way. The normal
    soft decisions compare tones within groups of up to 3 symbols. Now the decoder follows the phase and strength of a signal
    through all 79 symbols.
-3. If a signal is there but does not decode, it gets a second try here, too, 5 or 10 ms beside the best time. At depth 3 there
-   are more tries, up to 15 ms and 0.5 Hz beside it.
+3. If a signal is there but does not decode, it tries more: as if another station hit some of the tones, with the noise of each tone
+   measured by itself, and 5 or 10 ms beside the best time. At depth 3 it goes up to 15 ms and 0.5 Hz beside it.
+4. It takes the signals out once more, in a way that leaves stations only a few Hz away in place, and looks again.
+
+In the output a `*` after the SNR, like `-24*`, marks the messages that only the steps 2 to 4 found.
 
 Synthetic signals at depth 2, each decoded with and without the option:
 
 | | Without | `--extra-deep` | Gain |
 |---|---|---|---|
-| Plain noise | 53.4% | 75.9% | +1.4 dB |
-| Slow fading | 76.9% | 84.0% | +1.0 dB |
-| Fast fading | 75.7% | 81.2% | +0.8 dB |
-| Drift up to ±2 Hz | 62.9% | 73.8% | +0.9 dB |
-| Noise pulses | 71.1% | 81.0% | +1.4 dB |
-| Next to a strong signal | 67.4% | 82.1% | – |
-| Busy band | 69.8% | 76.9% | – |
+| Plain noise | 53.4% | 76.2% | +1.4 dB |
+| Slow fading | 77.2% | 84.2% | +1.0 dB |
+| Fast fading | 76.2% | 81.6% | +0.8 dB |
+| Drift up to ±2 Hz | 62.3% | 73.0% | +0.9 dB |
+| Noise pulses | 71.0% | 81.2% | +1.4 dB |
+| Next to a strong signal | 66.7% | 84.0% | – |
+| Busy band | 71.2% | 79.0% | – |
 
-- In the 54 test recordings it finds 51 more messages than depth 2 and loses none. With depth 3 it finds 64 more.
+- In the 54 test recordings it finds 60 more messages than depth 2 and loses none. With depth 3 it finds 71 more.
 - It works at depth 2 and 3. If you give no depth, the program uses depth 2.
-- Of 34,027 synthetic signals it gained 3,482 at depth 2 and 3,964 at depth 3, and lost none that depth 2 finds. A signal
+- Of 33,974 synthetic signals it gained 3,695 at depth 2 and 4,159 at depth 3, and lost none that depth 2 finds. A signal
   that only depth 3 without the option finds can be missing, but that is rare.
-- False decodes in these 2,450 synthetic recordings: 6 at depth 2 instead of 4, and 8 at depth 3 instead of 10. In
-  6,000 recordings of noise alone there were none.
+- False decodes in these 2,450 synthetic recordings: 16 at depth 2 instead of 6, and 17 at depth 3 instead of 11. In
+  3,000 recordings of noise alone there were none.
 - `--refine-fix` of earlier versions (`refineFix` in the library) still works at depth 2. Depth 3 and `--extra-deep` include it.
 
 The synthetic signals were measured with the C version, which gives the same results in all 54 test
-recordings. Its [OPTIMIZATIONS.md](https://github.com/Ulterior/express8c/blob/main/OPTIMIZATIONS.md#keep-everything-and-a-second-try)
+recordings. Its [OPTIMIZATIONS.md](https://github.com/Ulterior/express8c/blob/main/OPTIMIZATIONS.md#extra-deep-decoding-version-14)
 has the method and all measurements.
 
 ### Hashed callsigns
@@ -418,7 +471,7 @@ The file is created if it does not exist. It is the same format as in the C vers
 | Code | Meaning |
 |---|---|
 | 0 | Decoded, even if no message was found, or the picture or callsign file could not be written |
-| 1 | The WAV file cannot be opened or has the wrong format |
+| 1 | The WAV file cannot be opened or has the wrong format, or `cty.dat` cannot be read |
 | 2 | No arguments, an unknown option or a wrong depth |
 
 ## Spectrogram
@@ -502,7 +555,7 @@ npm test
 ```
 
 The tests decode the 54 recordings in `test/recordings` at depth 2 and 3 and compare them with the
-reference results in `test/expected`, which are those of express8c 1.3.0. They also send every form of message through the encoder and back, and check
+reference results in `test/expected`, which are those of express8c 1.4.1. They also send every form of message through the encoder and back, and check
 the programs, the connection to a KiwiSDR, and the built files if there are any. Tested with Node.js 18, 20 and 22.
 
 `src/constants.js` holds the constants: protocol values, decoder settings, message fields and exit

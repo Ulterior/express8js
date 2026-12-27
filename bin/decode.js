@@ -2,18 +2,12 @@
 // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
 // decode.js -- command-line decoder: a WAV file of 15 s in, one line per message out.
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import * as C from '../src/constants.js';
-import {Decoder, readWav, spectrogramPng, drawSpectrogram, SPECTROGRAM_DEFAULTS} from '../src/index.js';
+import {fixed} from '../src/json.js';
+import {Countries, Decoder, messageJson, readWav, senderOf, spectrogramPng, drawSpectrogram, SPECTROGRAM_DEFAULTS} from '../src/index.js';
 
-const USAGE = 'usage: express8js-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--extra-deep]';
-
-/** The number with a fixed number of decimals. An exact half goes to the even digit, as in
- * the C version; toFixed() rounds it up. */
-function fixed(x, decimals) {
-  const text = x.toFixed(decimals), exact = Math.abs(x).toFixed(20).split('.')[1].slice(decimals);
-  if (!/^50*$/.test(exact) || Number(text.at(-1)) % 2 === 0) return text;
-  return (x - Math.sign(x)*10**-decimals/2).toFixed(decimals);
-}
+const USAGE = 'usage: express8js-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--extra-deep] [--json] [--cty.dat[=FILE]]';
 
 /** settings of the spectrogram from the environment */
 function pictureSettings(env) {
@@ -42,12 +36,35 @@ function writePicture(file, samples, messages, sync, env) {
   console.error(`spectrogram: wrote ${file} (${messages.length} decode${messages.length === 1 ? '' : 's'} marked)`);
 }
 
+/** the countries of a cty.dat, or of the one that comes with the program */
+function readCountries(file) {
+  const path = file || CTY_PATHS.find(existsSync) || C.CTY_FILE;
+  try {
+    return new Countries(readFileSync(path, C.TEXT_CODING));
+  } catch {
+    throw new Error(`cannot read ${path}`);
+  }
+}
+const CTY_PATHS = C.CTY_PLACES.map(place => fileURLToPath(new URL(place, import.meta.url)));
+
+/** The output: a header and a line for each message, or JSON objects */
+function linesOf(messages, file, json, countries) {
+  if (json) return messages.map((message, index) => messageJson(message, {file, index}, countries));
+  const countryOf = message => { const sender = senderOf(message); return (sender && countries.find(sender)?.country) ?? ''; };
+  const rows = messages.map((m, i) => [file, i, m.message, fixed(m.sync, 1), `${m.snr}${m.extraDeep ? C.EXTRA_DEEP_MARK : ''}`, fixed(m.dt, 1), fixed(m.freq, 1), m.ap,
+    fixed(m.quality, 2), ...countries ? [countryOf(m.message)] : []].join(C.CSV_SEPARATOR));
+  return [[C.CSV_HEADER, ...countries ? [C.CSV_COUNTRY] : []].join(C.CSV_SEPARATOR), ...rows];
+}
+
 function main(args, env) {
   const begin = performance.now(), words = [];
-  let picture = null, extraDeep = false, refineFix = false;
+  let picture = null, extraDeep = false, refineFix = false, json = false, countryFile = null;
   for (const arg of args) {
     if (arg === C.OPT_EXTRA_DEEP) extraDeep = true;
     else if (arg === C.OPT_REFINE_FIX) refineFix = true;     // for command lines made for earlier versions
+    else if (arg === C.OPT_JSON) json = true;
+    else if (arg === C.OPT_CTY) countryFile = '';
+    else if (arg.startsWith(C.OPT_CTY_FILE)) countryFile = arg.slice(C.OPT_CTY_FILE.length);
     else if (arg === C.OPT_PNG) picture = '';
     else if (arg.startsWith(C.OPT_PNG_FILE)) picture = arg.slice(C.OPT_PNG_FILE.length);
     else if (arg.startsWith(C.OPT_SHORT) && arg !== C.STD_STREAM) {
@@ -70,8 +87,9 @@ function main(args, env) {
     return C.EXIT_USAGE;
   }
 
-  let samples;
+  let samples, countries = null;
   try {
+    if (countryFile !== null) countries = readCountries(countryFile);
     const wav = readWav(readFileSync(file));
     if (wav.rate !== C.SAMPLE_RATE) throw new Error(`expected ${C.SAMPLE_RATE} Hz, got ${wav.rate}`);
     samples = wav.samples.subarray(0, C.SLOT_SAMPLES);
@@ -83,9 +101,7 @@ function main(args, env) {
   const decoder = new Decoder();
   if (callFile && existsSync(callFile)) decoder.calls.load(readFileSync(callFile, C.TEXT_CODING));
   const messages = decoder.decode(samples, {depth: Number(depth), extraDeep, refineFix}).slice(0, C.MAX_RESULTS);
-  const lines = messages.map((m, i) =>
-    [file, i, m.message, fixed(m.sync, 1), m.snr, fixed(m.dt, 1), fixed(m.freq, 1), m.ap, fixed(m.quality, 2)].join(C.CSV_SEPARATOR));
-  console.log([C.CSV_HEADER, ...lines].join('\n'));
+  for (const line of linesOf(messages, file, json, countries)) console.log(line);
 
   if (callFile) {
     try {

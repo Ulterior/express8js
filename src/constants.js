@@ -77,7 +77,7 @@ export const RESAMPLE_BETA = 8;           // of the Kaiser window
 export const FILTER_LEN = 4000;            // length of the low-pass filter
 export const SUB_BLOCK = 16;               // its output is computed every 16th sample
 export const SUB_BLOCKS = SIGNAL_SAMPLES/SUB_BLOCK;
-export const FILTER_BLOCKS = FILTER_LEN/SUB_BLOCK;
+export const FILTER_LEN_LONG = 9600;       // the same in the last stage of extraDeep
 export const PHASE_BLOCK = 32;             // samples per phase block
 export const PULSE_FLAT = 1e-9;            // a pulse counts as over when its phase is this near to its end
 export const TRIALS = 3;                   // start times compared by the refinement
@@ -96,7 +96,7 @@ export const MIDDLE_SAMPLES = 47*3456;
 export const EARLY_MAX_DT = 0.396;         // s: later signals are not complete at the middle stage
 export const PASSES_FAST = 2;              // passes per stage at depth 1 ...
 export const PASSES_FULL = 3;              //   ... and at depths 2 and 3
-export const MAX_PASSES = 10;              // searches per recording
+export const MAX_PASSES = 12;              // searches per recording
 
 // band searched, Hz
 export const BAND_LOW = 200;
@@ -204,6 +204,12 @@ export const TRACK_LOG_MIN = -80;          // logarithm of the least likelihood 
 export const TRACK_PULSE = 2.2;            // a symbol with this many times the usual noise was hit by a pulse
 export const TRACK_WEAK_TONES = 6.4;       // mean noise of the tones but the strongest, in units of one tone
 export const TRACK_TONE_NOISE_MIN = 0.8;   // least noise of one tone, relative to the mean
+// A signal that does not decode is tried again as if other stations were in the way: with some tones that are hit by them,
+// then with other noise in each tone.
+export const TRACK_HIT = 0.05;             // share of the tones that are hit ...
+export const TRACK_HIT_NOISE = 5;          //   ... and their noise, relative to the usual
+export const TRACK_CALM = 0.7;             // the noise of a tone is the mean of this share of its powers, the weakest ...
+export const TRACK_UNEVEN_MIN = 0.3;       //   ... but at least this, relative to the mean of the tones
 // what a candidate has to reach: log of its probability against noise alone
 export const TRACK_QUICK = 15;             // in the quick test
 export const TRACK_FIRST = 12;             // with the first model
@@ -431,6 +437,16 @@ export const MULTIFT8_MAX_MESSAGES = 254;
 
 // ==== 7  command line, files and exit codes ==================================
 
+// cty.dat, see country.js
+export const CTY_FIELDS = 8;               // that end with a colon, before the prefixes of a country
+export const CTY_MARKS = /[([<{~]/;        // begin what differs from the country, behind a prefix
+export const CTY_CALL_MIN = 3;             // length of a callsign
+export const CTY_CALL_MAX = 15;
+export const CTY_NO_PREFIX = /^([0-9AMPQR]|QRPP*|F[DF]|[AM]M|L[HT]|LGT)$/;       // after a slash: says nothing about the country
+export const CTY_GUANTANAMO = 'KG4';       // with these lengths; other callsigns with KG4 are in the USA
+export const CTY_GUANTANAMO_LENGTHS = [3, 5];
+export const CTY_GUANTANAMO_OTHERS = 'K';
+
 export const STD_STREAM = '-';             // standard input or output
 export const STDIN = 0;
 export const STDOUT = 1;
@@ -448,11 +464,18 @@ export const OPT_PNG = '--png';
 export const OPT_PNG_FILE = '--png=';
 export const OPT_REFINE_FIX = '--refine-fix';
 export const OPT_EXTRA_DEEP = '--extra-deep';
+export const OPT_JSON = '--json';
+export const OPT_CTY = '--cty.dat';        // add the country of the caller, ...
+export const OPT_CTY_FILE = '--cty.dat=';  //   ... from another file
+export const CTY_FILE = 'cty.dat';
+export const CTY_PLACES = [`./${CTY_FILE}`, `../${CTY_FILE}`];        // seen from the program
 export const DEPTH_FORM = /^[1-3]$/;
 export const EXT_WAV_FORM = /(.)\.wav$/i;
 export const EXT_PNG = '.png';
 export const CSV_HEADER = 'filename, index, message, sync, SNR, dr, freq, nap, qual';
+export const CSV_COUNTRY = 'country';      // with --cty.dat, the last column
 export const CSV_SEPARATOR = ', ';
+export const EXTRA_DEEP_MARK = '*';        // after the SNR of a message that only --extra-deep finds
 export const ENV_SPECTROGRAM = 'FT8_SPECTROGRAM';
 export const ENV_SPEC_FMIN = 'FT8_SPEC_FMIN';
 export const ENV_SPEC_FMAX = 'FT8_SPEC_FMAX';

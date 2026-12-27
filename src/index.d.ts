@@ -38,7 +38,41 @@ export interface Message {
   quality: number;
   /** type of a-priori information used, 0 if none */
   ap: number;
+  /** only the extra deep steps found it */
+  extraDeep: boolean;
 }
+
+export interface CountryInfo {
+  /** full name, as in cty.dat */
+  country: string;
+  prefix: string;
+  /** EU, AS, AF, NA, SA, OC or AN */
+  continent: string;
+  cqZone: number;
+  ituZone: number;
+  /** degrees; north and east are positive */
+  latitude: number;
+  longitude: number;
+  /** hours ahead of UTC */
+  utcOffset: number;
+  /** only the Worked All Europe award counts it as a country */
+  waeOnly: boolean;
+}
+
+/** The countries of cty.dat, https://www.country-files.com */
+export class Countries {
+  /** text: the content of the file */
+  constructor(text: string);
+  /** what is known about a callsign, or null */
+  find(callsign: string): CountryInfo | null;
+}
+
+/** the callsign of the station that sends a message, or null if it is unknown */
+export function senderOf(message: string): string | null;
+
+/** A message as a JSON object on one line, as the program prints it with --json. about: what else to put in front, for example
+ * {file, index}; countries: to add who sends it */
+export function messageJson(message: Message, about?: Record<string, string | number | boolean>, countries?: Countries | null): string;
 
 /** The callsigns heard so far, which resolve callsigns that are sent as a hash. */
 export class Callsigns {

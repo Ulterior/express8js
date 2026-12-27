@@ -1,6 +1,6 @@
 // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
-// The 54 recordings against reference results, which are the output of express8c 1.3.0. Messages,
-// SNR and frequency have to be the same. The sync strength may differ by 0.2 and the quality by
+// The 54 recordings against reference results, which are the output of express8c 1.4.1. Messages,
+// SNR with its *, and frequency have to be the same. The sync strength may differ by 0.2 and the quality by
 // 0.04, because compilers and processors round differently.
 import assert from 'node:assert/strict';
 import {readdirSync, readFileSync} from 'node:fs';
@@ -21,7 +21,7 @@ for (const [folder, options] of Object.entries({depth2: {depth: 2}, depth3: {dep
       assert.deepEqual(found.map(m => m.message), expected.map(e => e[0]));
       found.forEach((m, i) => {
         const [message, sync, snr, dt, freq, ap, quality] = expected[i];
-        const same = near(m.sync, sync, 0.25) && m.snr === Number(snr) && near(m.dt, dt, 0.0501) && near(m.freq, freq, 0.0501)
+        const same = near(m.sync, sync, 0.25) && `${m.snr}${m.extraDeep ? '*' : ''}` === snr && near(m.dt, dt, 0.0501) && near(m.freq, freq, 0.0501)
           && m.ap === Number(ap) && near(m.quality, quality, 0.045);
         assert.ok(same, `${message}: ${JSON.stringify(m)} instead of ${expected[i]}`);
       });

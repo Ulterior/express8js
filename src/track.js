@@ -118,8 +118,11 @@ const forward = models.map(({levels}) => new Float64Array(SYMBOLS*levels*PHASES)
 const useful = new Uint8Array(ALL_MODELS);                  // models that are not far less likely than the best
 
 /** Prepares the likelihoods of the symbols. power: of the tones; ampR, ampI: their amplitudes, in the order of the bits they stand
- * for. tones: those of the message, if one is known; the noise is then measured on all the others, for each tone by itself. */
-export function prepare(power, ampR, ampI, tones = null) {
+ * for. tones: those of the message, if one is known; the noise is then measured on all the others, for each tone by itself.
+ * If not, there may be other stations in the way: uneven is the noise of each tone relative to the mean; with hit, a small share
+ * of the tones may have far more noise than usual. A tone much stronger than the signal can be then says little, instead of being
+ * strong evidence. */
+export function prepare(power, ampR, ampI, tones = null, {uneven = null, hit = false} = {}) {
   let {noise, signal} = levelsOf(power);
   const noises = new Float64Array(TONES).fill(noise);
   useful.fill(1);
@@ -138,7 +141,8 @@ export function prepare(power, ampR, ampI, tones = null) {
     signal = Math.max(heard ? on/heard : 0, SNR_MIN*noise);
     const low = signal/(SNR_MAX*noise);
     if (low > 1) for (let t = 0; t < TONES; t++) noises[t] *= low;
-  }
+  } else if (uneven) for (let t = 0; t < TONES; t++) noises[t] *= uneven[t];
+  const less = new Float64Array(TONES);    // log of the likelihood of noise alone, against the usual noise
   const root = Math.sqrt(signal);
   for (let k = 0; k < SYMBOLS; k++) {
     const o = k*TONES, at = k*SYMBOL_ROW;
@@ -153,18 +157,25 @@ export function prepare(power, ampR, ampI, tones = null) {
       for (let t = 0; t < TONES; t++) if (t !== tones[k]) sum += power[o + t]/noises[t];
       if (sum/(TONES - 1) >= PULSE) more = sum/(TONES - 1);
     } else more = pulseOf(power, o, noise);
+    if (hit) for (let t = 0; t < TONES; t++) {
+      const x = power[o + t]/(noises[t]*more)*(1 - 1/C.TRACK_HIT_NOISE);
+      less[t] = -x - Math.log((1 - C.TRACK_HIT)*Math.exp(-x) + C.TRACK_HIT/C.TRACK_HIT_NOISE);
+    }
     let steady = -Infinity, fading = -Infinity;
     for (let l = 0; l < SETS; l++) {
       const a = root*amplitudes[l];
       let most = -Infinity;
-      for (let t = 0; t < TONES; t++) most = Math.max(most, (2*a*Math.sqrt(power[o + t]) - a*a)/(noises[t]*more));
+      for (let t = 0; t < TONES; t++) most = Math.max(most, (2*a*Math.sqrt(power[o + t]) - a*a)/(noises[t]*more) + less[t]);
       if (l) fading = Math.max(fading, most); else steady = most;
     }
     topSteady[k] = steady;
     topFading[k] = fading;
     for (let l = 0; l < SETS; l++) {
       const a = root*amplitudes[l], top = l ? fading : steady;
-      for (let b = 0; b < TONES; b++) fillLikelihood(at + l*LEVEL_ROW + b*TONE_ROW, a, noises[C.GRAY_MAP[b]]*more, ampR[o + b], ampI[o + b], top);
+      for (let b = 0; b < TONES; b++) {
+        const t = C.GRAY_MAP[b];
+        fillLikelihood(at + l*LEVEL_ROW + b*TONE_ROW, a, noises[t]*more, ampR[o + b], ampI[o + b], top - less[t]);
+      }
     }
   }
 }

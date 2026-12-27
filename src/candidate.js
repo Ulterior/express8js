@@ -419,6 +419,33 @@ function accept(found, {freq, time, good}, apriori, second, noise, {depth, extra
   return {bits, tones, freq, time, snr: Math.max(snr, C.SNR_MIN), ...found, ap: apriori ? apriori.type : 0};
 }
 
+/** Noise of each tone relative to the mean, from the weakest of its powers: the signal is in it only now and then. */
+function unevenNoise() {
+  const calm = Array.from({length: TONES}, (_, t) => {
+    const powers = [];
+    for (let k = 0; k < SYMBOLS; k++) {
+      const o = k*TONES, inside = tonePower[o] + tonePower[o + 1] !== 0;       // of the recording
+      if (inside && C.COSTAS[k % C.COSTAS_STEP] !== t) powers.push(tonePower[o + t]);
+    }
+    const few = Math.trunc(Math.fround(Math.fround(C.TRACK_CALM)*powers.length));
+    return few ? powers.sort((a, b) => a - b).slice(0, few).reduce((a, b) => a + b, 0)/few : 0;
+  });
+  const mean = calm.reduce((a, b) => a + b, 0)/TONES;
+  return calm.map(v => mean > 0 ? Math.max(v/mean, C.TRACK_UNEVEN_MIN) : 1);
+}
+
+/** A signal is there, but it did not decode. Try again as if other stations were in the way: first with single tones that are
+ * hit by them, then with different noise in each tone. Returns the signal or null. */
+function tryWithInterference(signal, noise, tries, context) {
+  for (const way of [{hit: true}, {uneven: unevenNoise()}]) {
+    prepare(tonePower, ampR, ampI, null, way);
+    if (track(ALL_MODELS, null, null, tracked) < C.TRACK_ALL) continue;
+    const found = correctTracked(tries), result = found && accept(found, signal, null, true, noise, context);
+    if (result) return result;
+  }
+  return null;
+}
+
 const timeOf = start => Math.fround((start - 1)*Math.fround(1/C.DOWN_RATE));        // see subtractSignal
 
 /** A signal is there, but it did not decode. The best time and frequency for the sync symbols is not always the best for the
@@ -495,5 +522,6 @@ export function decodeCandidate(spectrum, freq, time, noise, context) {
   }
   // the tracker has told that there is a signal; without it, enough sync symbols have to be right
   const again = depth !== C.DEPTH_FAST && (extraDeep ? sets.length > 0 : good >= C.SYNC_SECOND_TRY);
-  return (again && secondTry(spectrum, start, freq, noise, tries, context)) || {failed: apriori ? 0 : FAILED};
+  return (again && ((extraDeep && tryWithInterference(signal, noise, tries, context)) || secondTry(spectrum, start, freq, noise, tries, context)))
+    || {failed: apriori ? 0 : FAILED};
 }

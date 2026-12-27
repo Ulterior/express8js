@@ -6,8 +6,9 @@
 //     search  ->  decode every candidate  ->  subtract the signals found.
 // For everything beyond depth 2 one more stage follows: all signals found so far are taken out
 // of fresh audio, with the corrected time refinement, and depth 3 or the channel tracker
-// (extraDeep) looks at what is left. It only adds messages, so nothing that depth 2 decodes can
-// be lost.
+// (extraDeep) looks at what is left. With the tracker it then runs once more, with a longer filter for
+// the subtraction, which leaves more of the stations that are almost on top of another one. These
+// stages only add messages, so nothing that depth 2 decodes can be lost.
 import * as C from './constants.js';
 import {aprioriMessages, decodeCandidate} from './candidate.js';
 import {Band} from './band.js';
@@ -78,6 +79,7 @@ export class Decoder {
       this.#passes(C.PASSES_FULL, C.SYNCMIN_EARLY, null, 0);
       this.#fullStage();
       if (extraDeep || depth === C.DEPTH_DEEP || refineFix) this.#oneMoreStage();
+      if (extraDeep) this.#oneMoreStage(true);
     }
     const messages = this.#messages;
     this.#samples = this.#audio = this.#signals = null;
@@ -91,21 +93,21 @@ export class Decoder {
     // continue from there, with the end as received
     this.#audio = toAudio(this.#samples);
     this.#audio.set(second.subarray(0, FIRST + C.MIDDLE_SAMPLES));
-    for (const s of signals) if (!isEarly(s)) subtractSignal(this.#audio, FIRST, LAST, s, true);
+    for (const s of signals) if (!isEarly(s)) subtractSignal(this.#audio, FIRST, LAST, s, {refine: true});
     this.#passes(C.PASSES_FULL, C.SYNCMIN_NORMAL, this.#apriori, signals.length);
   }
 
-  /** what goes beyond depth 2, on what is left of the recording */
-  #oneMoreStage() {
+  /** what goes beyond depth 2, on what is left of the recording. long: with the longer filter */
+  #oneMoreStage(long = false) {
     const {depth, extraDeep} = this.#options;
     this.#audio = toAudio(this.#samples);
-    for (const s of this.#signals) subtractSignal(this.#audio, FIRST, LAST, s, true, true);
-    this.#passes(C.PASSES_FULL, extraDeep ? C.SYNCMIN_TRACK : depth === C.DEPTH_DEEP ? C.SYNCMIN_DEEP : C.SYNCMIN_NORMAL, this.#apriori, 0, true);
+    for (const s of this.#signals) s.start = subtractSignal(this.#audio, FIRST, LAST, s, {refine: true, fix: true, start: s.start ?? null, long});
+    this.#passes(C.PASSES_FULL, extraDeep ? C.SYNCMIN_TRACK : depth === C.DEPTH_DEEP ? C.SYNCMIN_DEEP : C.SYNCMIN_NORMAL, this.#apriori, 0, true, long);
   }
 
   /** Decodes and subtracts the signals in the audio. before: how many of the signals were
-   * already known at the start. beyond: this is the stage that goes beyond depth 2. */
-  #passes(count, threshold, apriori, before, beyond = false) {
+   * already known at the start. beyond: this is a stage that goes beyond depth 2; long: see there. */
+  #passes(count, threshold, apriori, before, beyond = false, long = false) {
     const {low, high, qsoFreq} = this.#options, extraDeep = beyond && this.#options.extraDeep;
     const depth = beyond ? this.#options.depth : Math.min(this.#options.depth, C.DEPTH_NORMAL), band = this.#band, audio = this.#audio, signals = this.#signals;
     const lowBin = Math.max(Math.round(low/C.SPEC_DF), 1), highBin = Math.round(high/C.SPEC_DF);
@@ -134,7 +136,7 @@ export class Decoder {
       }
       for (const signal of results) {
         this.#add(signal, mine, beyond);
-        subtractSignal(audio, FIRST, LAST, signal);
+        subtractSignal(audio, FIRST, LAST, signal, {long});
       }
     }
   }
@@ -152,7 +154,8 @@ export class Decoder {
     mine.add(signal);
     this.#messages.push({
       message: signal.message, snr: Math.round(signal.snr), dt: Math.fround(signal.time - C.NOMINAL_START), freq: signal.freq,
-      sync: signal.sync, quality: 1 - (signal.errors + signal.distance)/C.QUAL_SCALE, ap: signal.ap});
+      sync: signal.sync, quality: 1 - (signal.errors + signal.distance)/C.QUAL_SCALE, ap: signal.ap,
+      extraDeep: beyond && this.#options.extraDeep});
   }
 }
 

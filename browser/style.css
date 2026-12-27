@@ -60,12 +60,12 @@ h2 { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space
   background: var(--button); color: var(--dim); font: 600 12px/1.5 var(--mono); white-space: pre-wrap; }
 #messages { columns: 2; column-gap: 0; column-rule: 1px solid var(--line); margin: 0; padding: 0; list-style: none; font: 13px/1.35 var(--mono);
   font-variant-numeric: tabular-nums; }
-#messages li { display: grid; grid-template: "number text text text text" auto ". snr dt freq country" auto / 2ch 3ch 4ch 4ch 1fr; column-gap: 7px;
+#messages li { display: grid; grid-template: "number text text text text" auto ". snr dt freq country" auto / 2ch 4ch 4ch 4ch 1fr; column-gap: 7px;
   padding: 3px 8px; break-inside: avoid; }
 #messages li:hover { background: var(--hover); }
 #messages span { text-align: right; color: var(--dim); }
 #messages .number { grid-area: number; }
-#messages .snr { grid-area: snr; }
+#messages .snr { grid-area: snr; white-space: pre; }
 #messages .dt { grid-area: dt; }
 #messages .freq { grid-area: freq; }
 #messages .text { grid-area: text; text-align: left; color: var(--ink); overflow-wrap: anywhere; }
@@ -73,7 +73,7 @@ h2 { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space
 #messages .cq .text { font-weight: 650; }
 @container (max-width: 459px) { #messages { columns: 1; } }
 @container (min-width: 900px) {
-  #messages li { grid-template: "number snr dt freq text country" auto / 2ch 3ch 4ch 4ch 22ch 1fr; }
+  #messages li { grid-template: "number snr dt freq text country" auto / 2ch 4ch 4ch 4ch 22ch 1fr; }
 }
 footer { color: var(--dim); font-size: 12px; }
 a { color: var(--accent); }

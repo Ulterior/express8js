@@ -1,4 +1,4 @@
-/*! express8js 1.2.3, FT8 decoder and encoder. Copyright (C) 2026 Leo, LY1H. License: GPL-3.0-only.
+/*! express8js 1.3.0, FT8 decoder and encoder. Copyright (C) 2026 Leo, LY1H. License: GPL-3.0-only.
  * Source code, license and credits: https://github.com/Ulterior/express8js */
 var createExpress8js = () => {
 var library = (function (exports) {
@@ -83,7 +83,7 @@ var library = (function (exports) {
   const FILTER_LEN = 4000;            // length of the low-pass filter
   const SUB_BLOCK = 16;               // its output is computed every 16th sample
   const SUB_BLOCKS = SIGNAL_SAMPLES/SUB_BLOCK;
-  const FILTER_BLOCKS = FILTER_LEN/SUB_BLOCK;
+  const FILTER_LEN_LONG = 9600;       // the same in the last stage of extraDeep
   const PHASE_BLOCK = 32;             // samples per phase block
   const PULSE_FLAT = 1e-9;            // a pulse counts as over when its phase is this near to its end
   const TRIALS = 3;                   // start times compared by the refinement
@@ -102,7 +102,7 @@ var library = (function (exports) {
   const EARLY_MAX_DT = 0.396;         // s: later signals are not complete at the middle stage
   const PASSES_FAST = 2;              // passes per stage at depth 1 ...
   const PASSES_FULL = 3;              //   ... and at depths 2 and 3
-  const MAX_PASSES = 10;              // searches per recording
+  const MAX_PASSES = 12;              // searches per recording
 
   // band searched, Hz
   const BAND_LOW = 200;
@@ -210,6 +210,12 @@ var library = (function (exports) {
   const TRACK_PULSE = 2.2;            // a symbol with this many times the usual noise was hit by a pulse
   const TRACK_WEAK_TONES = 6.4;       // mean noise of the tones but the strongest, in units of one tone
   const TRACK_TONE_NOISE_MIN = 0.8;   // least noise of one tone, relative to the mean
+  // A signal that does not decode is tried again as if other stations were in the way: with some tones that are hit by them,
+  // then with other noise in each tone.
+  const TRACK_HIT = 0.05;             // share of the tones that are hit ...
+  const TRACK_HIT_NOISE = 5;          //   ... and their noise, relative to the usual
+  const TRACK_CALM = 0.7;             // the noise of a tone is the mean of this share of its powers, the weakest ...
+  const TRACK_UNEVEN_MIN = 0.3;       //   ... but at least this, relative to the mean of the tones
   // what a candidate has to reach: log of its probability against noise alone
   const TRACK_QUICK = 15;             // in the quick test
   const TRACK_FIRST = 12;             // with the first model
@@ -428,6 +434,18 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   const RATE_LOW = SAMPLE_RATE;
   const BASEBAND_FT8 = 1500;
+
+  // ==== 7  command line, files and exit codes ==================================
+
+  // cty.dat, see country.js
+  const CTY_FIELDS = 8;               // that end with a colon, before the prefixes of a country
+  const CTY_MARKS = /[([<{~]/;        // begin what differs from the country, behind a prefix
+  const CTY_CALL_MIN = 3;             // length of a callsign
+  const CTY_CALL_MAX = 15;
+  const CTY_NO_PREFIX = /^([0-9AMPQR]|QRPP*|F[DF]|[AM]M|L[HT]|LGT)$/;       // after a slash: says nothing about the country
+  const CTY_GUANTANAMO = 'KG4';       // with these lengths; other callsigns with KG4 are in the USA
+  const CTY_GUANTANAMO_LENGTHS = [3, 5];
+  const CTY_GUANTANAMO_OTHERS = 'K';
 
   // WAV files
   const WAV_RIFF = 'RIFF';
@@ -668,6 +686,14 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     CRC_BITS: CRC_BITS,
     CRC_INPUT_BITS: CRC_INPUT_BITS,
     CRC_POLYNOMIAL: CRC_POLYNOMIAL,
+    CTY_CALL_MAX: CTY_CALL_MAX,
+    CTY_CALL_MIN: CTY_CALL_MIN,
+    CTY_FIELDS: CTY_FIELDS,
+    CTY_GUANTANAMO: CTY_GUANTANAMO,
+    CTY_GUANTANAMO_LENGTHS: CTY_GUANTANAMO_LENGTHS,
+    CTY_GUANTANAMO_OTHERS: CTY_GUANTANAMO_OTHERS,
+    CTY_MARKS: CTY_MARKS,
+    CTY_NO_PREFIX: CTY_NO_PREFIX,
     DARKEST_DB: DARKEST_DB,
     DATA_SYMBOLS: DATA_SYMBOLS$2,
     DB_PER_BEL: DB_PER_BEL,
@@ -698,8 +724,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     FD_TX_PER_TYPE: FD_TX_PER_TYPE,
     FD_WORDS_MAX: FD_WORDS_MAX,
     FD_WORDS_MIN: FD_WORDS_MIN,
-    FILTER_BLOCKS: FILTER_BLOCKS,
     FILTER_LEN: FILTER_LEN,
+    FILTER_LEN_LONG: FILTER_LEN_LONG,
     FIT_MIN_POWER: FIT_MIN_POWER,
     FREE_TEXT_CHARS: FREE_TEXT_CHARS,
     FREE_TEXT_LEN: FREE_TEXT_LEN,
@@ -928,12 +954,15 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     TOKEN_QRZ: TOKEN_QRZ,
     TONES: TONES$2,
     TRACK_ALL: TRACK_ALL,
+    TRACK_CALM: TRACK_CALM,
     TRACK_CHECK_ERRORS: TRACK_CHECK_ERRORS,
     TRACK_CHECK_SHARE: TRACK_CHECK_SHARE,
     TRACK_FAST: TRACK_FAST,
     TRACK_FEEDBACK: TRACK_FEEDBACK,
     TRACK_FEEDBACK_MAX: TRACK_FEEDBACK_MAX,
     TRACK_FIRST: TRACK_FIRST,
+    TRACK_HIT: TRACK_HIT,
+    TRACK_HIT_NOISE: TRACK_HIT_NOISE,
     TRACK_KNOWN: TRACK_KNOWN,
     TRACK_LEVELS: TRACK_LEVELS,
     TRACK_LLR: TRACK_LLR,
@@ -953,6 +982,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     TRACK_TONE_NOISE_MIN: TRACK_TONE_NOISE_MIN,
     TRACK_TRIES: TRACK_TRIES,
     TRACK_TRY_STEPS: TRACK_TRY_STEPS,
+    TRACK_UNEVEN_MIN: TRACK_UNEVEN_MIN,
     TRACK_UNLIKELY: TRACK_UNLIKELY,
     TRACK_WEAK_TONES: TRACK_WEAK_TONES,
     TRIALS: TRIALS,
@@ -2091,12 +2121,12 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   const {COSTAS: COSTAS$1, COSTAS_ARRAYS: COSTAS_ARRAYS$1, COSTAS_LEN: COSTAS_LEN$1, COSTAS_STEP: COSTAS_STEP$1, DATA_SYMBOLS: DATA_SYMBOLS$1, LDPC_N: LDPC_N$1, SYMBOLS: SYMBOLS$1, SYMBOL_BITS: SYMBOL_BITS$1, TONES: TONES$1, TWO_PI: TWO_PI$1,
     TRACK_LEVELS: LEVELS, TRACK_PHASES: PHASES, TRACK_PULSE: PULSE, TRACK_SNR_MAX: SNR_MAX, TRACK_SNR_MIN: SNR_MIN,
     TRACK_LOG_MIN: LOG_MIN, TINY, TINY_PRODUCT} = C;
-  const HALF$3 = PHASES/2;
+  const HALF$2 = PHASES/2;
 
   /** amplitudes: 1 for a steady signal, then those of fading, equally likely with a Rayleigh distribution of mean square 1 */
   const amplitudes = [1, ...Array.from({length: LEVELS}, (_, l) => Math.sqrt(-Math.log(1 - (l + 0.5)/LEVELS)))];
-  const cos = Float64Array.from({length: HALF$3}, (_, q) => Math.cos(TWO_PI$1*q/PHASES));
-  const sin = Float64Array.from({length: HALF$3}, (_, q) => Math.sin(TWO_PI$1*q/PHASES));
+  const cos = Float64Array.from({length: HALF$2}, (_, q) => Math.cos(TWO_PI$1*q/PHASES));
+  const sin = Float64Array.from({length: HALF$2}, (_, q) => Math.sin(TWO_PI$1*q/PHASES));
 
   /** How the gain changes from one symbol to the next. step: standard deviation of the phase, stay: probability that the
    * amplitude stays, offset: of the frequency. ahead: probability of a turn by low ... high phases; behind: the same
@@ -2105,15 +2135,15 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     const p = Float64Array.from({length: PHASES}, (_, i) => {
       let sum = 0;
       for (let turn = -1; turn <= 1; turn++) {
-        const x = (TWO_PI$1*((i - HALF$3)/PHASES + turn) - offset*TRACK_OFFSET)/step;
+        const x = (TWO_PI$1*((i - HALF$2)/PHASES + turn) - offset*TRACK_OFFSET)/step;
         sum += Math.exp(-0.5*x*x);
       }
       return sum;
     });
     const all = p.reduce((a, b) => a + b, 0), turns = [];
-    for (let h = 1 - HALF$3; h < HALF$3; h++) if (p[h + HALF$3] >= TRACK_TAP_MIN*all) turns.push(h);
-    const kept = turns.reduce((sum, h) => sum + p[h + HALF$3], 0), low = turns[0], high = turns.at(-1);
-    const ahead = Float64Array.from({length: high - low + 1}, (_, i) => p[low + i + HALF$3]/kept);
+    for (let h = 1 - HALF$2; h < HALF$2; h++) if (p[h + HALF$2] >= TRACK_TAP_MIN*all) turns.push(h);
+    const kept = turns.reduce((sum, h) => sum + p[h + HALF$2], 0), low = turns[0], high = turns.at(-1);
+    const ahead = Float64Array.from({length: high - low + 1}, (_, i) => p[low + i + HALF$2]/kept);
     return {levels, stay, odds: -Math.log(2*offsets + 1), low, high, ahead, behind: ahead.slice().reverse()};
   }
   const family = (levels, kind) => Array.from({length: 2*kind.offsets + 1}, (_, i) => model(levels, kind, i - kind.offsets));
@@ -2191,8 +2221,11 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   const useful = new Uint8Array(ALL_MODELS);                  // models that are not far less likely than the best
 
   /** Prepares the likelihoods of the symbols. power: of the tones; ampR, ampI: their amplitudes, in the order of the bits they stand
-   * for. tones: those of the message, if one is known; the noise is then measured on all the others, for each tone by itself. */
-  function prepare(power, ampR, ampI, tones = null) {
+   * for. tones: those of the message, if one is known; the noise is then measured on all the others, for each tone by itself.
+   * If not, there may be other stations in the way: uneven is the noise of each tone relative to the mean; with hit, a small share
+   * of the tones may have far more noise than usual. A tone much stronger than the signal can be then says little, instead of being
+   * strong evidence. */
+  function prepare(power, ampR, ampI, tones = null, {uneven = null, hit = false} = {}) {
     let {noise, signal} = levelsOf(power);
     const noises = new Float64Array(TONES$1).fill(noise);
     useful.fill(1);
@@ -2211,7 +2244,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       signal = Math.max(heard ? on/heard : 0, SNR_MIN*noise);
       const low = signal/(SNR_MAX*noise);
       if (low > 1) for (let t = 0; t < TONES$1; t++) noises[t] *= low;
-    }
+    } else if (uneven) for (let t = 0; t < TONES$1; t++) noises[t] *= uneven[t];
+    const less = new Float64Array(TONES$1);    // log of the likelihood of noise alone, against the usual noise
     const root = Math.sqrt(signal);
     for (let k = 0; k < SYMBOLS$1; k++) {
       const o = k*TONES$1, at = k*SYMBOL_ROW;
@@ -2226,27 +2260,34 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
         for (let t = 0; t < TONES$1; t++) if (t !== tones[k]) sum += power[o + t]/noises[t];
         if (sum/(TONES$1 - 1) >= PULSE) more = sum/(TONES$1 - 1);
       } else more = pulseOf(power, o, noise);
+      if (hit) for (let t = 0; t < TONES$1; t++) {
+        const x = power[o + t]/(noises[t]*more)*(1 - 1/TRACK_HIT_NOISE);
+        less[t] = -x - Math.log((1 - TRACK_HIT)*Math.exp(-x) + TRACK_HIT/TRACK_HIT_NOISE);
+      }
       let steady = -Infinity, fading = -Infinity;
       for (let l = 0; l < SETS; l++) {
         const a = root*amplitudes[l];
         let most = -Infinity;
-        for (let t = 0; t < TONES$1; t++) most = Math.max(most, (2*a*Math.sqrt(power[o + t]) - a*a)/(noises[t]*more));
+        for (let t = 0; t < TONES$1; t++) most = Math.max(most, (2*a*Math.sqrt(power[o + t]) - a*a)/(noises[t]*more) + less[t]);
         if (l) fading = Math.max(fading, most); else steady = most;
       }
       topSteady[k] = steady;
       topFading[k] = fading;
       for (let l = 0; l < SETS; l++) {
         const a = root*amplitudes[l], top = l ? fading : steady;
-        for (let b = 0; b < TONES$1; b++) fillLikelihood(at + l*LEVEL_ROW + b*TONE_ROW, a, noises[GRAY_MAP[b]]*more, ampR[o + b], ampI[o + b], top);
+        for (let b = 0; b < TONES$1; b++) {
+          const t = GRAY_MAP[b];
+          fillLikelihood(at + l*LEVEL_ROW + b*TONE_ROW, a, noises[t]*more, ampR[o + b], ampI[o + b], top - less[t]);
+        }
       }
     }
   }
   function fillLikelihood(at, a, noise, r, i, top) {
     const u = 2*a/noise, scale = -a*a/noise - top, x = u*r, y = u*i;
-    for (let q = 0; q < HALF$3; q++) {
+    for (let q = 0; q < HALF$2; q++) {
       const e = x*cos[q] + y*sin[q];
       like[at + q] = Math.exp(Math.max(scale + e, LOG_MIN));
-      like[at + q + HALF$3] = Math.exp(Math.max(scale - e, LOG_MIN));               // half a turn further
+      like[at + q + HALF$2] = Math.exp(Math.max(scale - e, LOG_MIN));               // half a turn further
     }
   }
 
@@ -2502,7 +2543,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   // ---- soft bits ---------------------------------------------------------------------
 
-  const HALF$2 = Math.SQRT1_2;
+  const HALF$1 = Math.SQRT1_2;
   const outR = new Float64Array(TONES), outI = new Float64Array(TONES);
   const twiddleR = new Float64Array(3*TONES), twiddleI = new Float64Array(3*TONES);
   for (let a = 1; a < 4; a++) {
@@ -2525,7 +2566,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       const ar = s0r + s2r, ai = s0i + s2i, br = s1r + s3r, bi = s1i + s3i, cr = s0r - s2r, ci = s0i - s2i, dr = s1r - s3r, di = s1i - s3i;
       eightR[0] = ar + br; eightI[0] = ai + bi; eightR[4] = ar - br; eightI[4] = ai - bi;
       eightR[2] = cr + di; eightI[2] = ci - dr; eightR[6] = cr - di; eightI[6] = ci + dr;
-      const mr = (d1r - d3r)*HALF$2, mi = (d1i - d3i)*HALF$2, qr = (d1r + d3r)*HALF$2, qi = (d1i + d3i)*HALF$2;
+      const mr = (d1r - d3r)*HALF$1, mi = (d1i - d3i)*HALF$1, qr = (d1r + d3r)*HALF$1, qi = (d1i + d3i)*HALF$1;
       const er = d0r + d2i, ei = d0i - d2r, fr = mr + qi, fi = mi - qr, gr = d0r - d2i, gi = d0i + d2r, hr = qi - mr, hi = -qr - mi;
       eightR[1] = er + fr; eightI[1] = ei + fi; eightR[5] = er - fr; eightI[5] = ei - fi;
       eightR[3] = gr + hr; eightI[3] = gi + hi; eightR[7] = gr - hr; eightI[7] = gi - hi;
@@ -2783,6 +2824,33 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     return {bits, tones, freq, time, snr: Math.max(snr, SNR_MIN$1), ...found, ap: apriori ? apriori.type : 0};
   }
 
+  /** Noise of each tone relative to the mean, from the weakest of its powers: the signal is in it only now and then. */
+  function unevenNoise() {
+    const calm = Array.from({length: TONES}, (_, t) => {
+      const powers = [];
+      for (let k = 0; k < SYMBOLS; k++) {
+        const o = k*TONES, inside = tonePower[o] + tonePower[o + 1] !== 0;       // of the recording
+        if (inside && COSTAS$2[k % COSTAS_STEP$2] !== t) powers.push(tonePower[o + t]);
+      }
+      const few = Math.trunc(Math.fround(Math.fround(TRACK_CALM)*powers.length));
+      return few ? powers.sort((a, b) => a - b).slice(0, few).reduce((a, b) => a + b, 0)/few : 0;
+    });
+    const mean = calm.reduce((a, b) => a + b, 0)/TONES;
+    return calm.map(v => mean > 0 ? Math.max(v/mean, TRACK_UNEVEN_MIN) : 1);
+  }
+
+  /** A signal is there, but it did not decode. Try again as if other stations were in the way: first with single tones that are
+   * hit by them, then with different noise in each tone. Returns the signal or null. */
+  function tryWithInterference(signal, noise, tries, context) {
+    for (const way of [{hit: true}, {uneven: unevenNoise()}]) {
+      prepare(tonePower, ampR$1, ampI$1, null, way);
+      if (track(ALL_MODELS, null, null, tracked) < TRACK_ALL) continue;
+      const found = correctTracked(tries), result = found && accept(found, signal, null, true, noise, context);
+      if (result) return result;
+    }
+    return null;
+  }
+
   const timeOf = start => Math.fround((start - 1)*Math.fround(1/DOWN_RATE));        // see subtractSignal
 
   /** A signal is there, but it did not decode. The best time and frequency for the sync symbols is not always the best for the
@@ -2859,7 +2927,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     }
     // the tracker has told that there is a signal; without it, enough sync symbols have to be right
     const again = depth !== DEPTH_FAST && (extraDeep ? sets.length > 0 : good >= SYNC_SECOND_TRY);
-    return (again && secondTry(spectrum, start, freq, noise, tries, context)) || {failed: apriori ? 0 : FAILED};
+    return (again && ((extraDeep && tryWithInterference(signal, noise, tries, context)) || secondTry(spectrum, start, freq, noise, tries, context)))
+      || {failed: apriori ? 0 : FAILED};
   }
 
   // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
@@ -2871,10 +2940,10 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   // way. A candidate that failed is skipped if the changes since then, within the band it is
   // demodulated from, add up to less than 1e-8 of the energy of that band.
 
-  const HALF$1 = BAND_FFT/2;
+  const HALF = BAND_FFT/2;
 
   class Band {
-    #fft = new FFT(HALF$1);
+    #fft = new FFT(HALF);
     #turnR = new Float64Array(BAND_MAX_BIN); #turnI = new Float64Array(BAND_MAX_BIN);
     #energy; #changes; #failures;
     #low = 0; #high = 0;                     // bins
@@ -2914,7 +2983,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       const energy = new Float64Array(BAND_BLOCKS + 1), change = new Float64Array(BAND_BLOCKS + 1);
       let e = 0, d = 0;
       for (let k = low; k < high; k++) {     // as in PowerSpectrum
-        const ar = zr[k], ai = zi[k], br = zr[HALF$1 - k], bi = zi[HALF$1 - k];
+        const ar = zr[k], ai = zi[k], br = zr[HALF - k], bi = zi[HALF - k];
         const er = ar + br, ei = ai - bi, dr = ai + bi, di = br - ar, c = turnR[k], s = turnI[k];
         const x = 0.5*(er + c*dr - s*di), y = 0.5*(ei + c*di + s*dr), p = x - oldRe[k], q = y - oldIm[k];
         re[k] = x; im[k] = y;
@@ -3163,6 +3232,9 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   // lines between. With cos^2(pi j/N) = 1/2 + 1/2 cos(2 pi j/N) it is a combination of three
   // window sums (of y, y cos and y sin, y = x c*), and each comes from sums over blocks of 16
   // samples as the difference of two running totals.
+  //
+  // The last stage of extraDeep uses a longer window. It follows a changing amplitude less well, but leaves alone what a second
+  // station only a few Hz away adds to it.
 
   /** error function */
   function erf(x) {
@@ -3260,46 +3332,50 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   // ---- the filter --------------------------------------------------------------------------
 
-  const HALF = FILTER_BLOCKS/2;
-  const blockC = Float64Array.from({length: SUB_BLOCK}, (_, i) => Math.cos(TWO_PI$2*i/FILTER_LEN));
-  const blockS = Float64Array.from({length: SUB_BLOCK}, (_, i) => Math.sin(TWO_PI$2*i/FILTER_LEN));
-  const turnC = Float64Array.from({length: FILTER_BLOCKS}, (_, i) => Math.cos(TWO_PI$2*i/FILTER_BLOCKS));
-  const turnS = Float64Array.from({length: FILTER_BLOCKS}, (_, i) => Math.sin(TWO_PI$2*i/FILTER_BLOCKS));
   const lineAt = Float64Array.from({length: SUB_BLOCK}, (_, i) => i/SUB_BLOCK);
 
-  const filterWindow = j => Math.cos(Math.PI*j/FILTER_LEN)**2;
-  const filterSum = FILTER_LEN/2;            // of the window over -N/2 ... N/2
-  /** gain at the q-th block edge from an end, where part of the window hangs over it */
-  const endGain = (q, last) => {
-    let over = 0;
-    for (let j = q*SUB_BLOCK - last; j <= FILTER_LEN/2; j++) over += filterWindow(j);
-    return 1/(1 - over/filterSum);
-  };
-  const startGain = Float64Array.from({length: HALF + 1}, (_, q) => endGain(q, 0));
-  const stopGain = Float64Array.from({length: HALF + 1}, (_, q) => endGain(q, 1));
+  /** A filter with a window of length + 1 samples: a turn over the window within a block and at each block, the sum of the
+   * window, and the gain at the q-th block edge from the start and the end, where part of the window hangs over it. */
+  function makeFilter(length) {
+    const blocks = length/SUB_BLOCK, sum = length/2;
+    const table = (size, f) => Float64Array.from({length: size}, (_, i) => f(TWO_PI$2*i/(size === SUB_BLOCK ? length : blocks)));
+    const endGain = last => {
+      const gains = new Float64Array(blocks/2 + 1);
+      let over = 0, j = length/2;
+      for (let q = blocks/2; q >= 0; q--) {
+        for (; j >= q*SUB_BLOCK - last; j--) over += Math.cos(Math.PI*j/length)**2;
+        gains[q] = 1/(1 - over/sum);
+      }
+      return gains;
+    };
+    return {blocks, sum, blockC: table(SUB_BLOCK, Math.cos), blockS: table(SUB_BLOCK, Math.sin), turnC: table(blocks, Math.cos),
+      turnS: table(blocks, Math.sin), startGain: endGain(0), stopGain: endGain(1)};
+  }
+  const normalFilter = makeFilter(FILTER_LEN), longFilter = makeFilter(FILTER_LEN_LONG);
 
   const SUMS = 6;                            // sums of y, y cos and y sin, real and imaginary parts
   const totals = new Float64Array(SUMS*(SUB_BLOCKS + 1));
   const ampR = new Float64Array(SUB_BLOCKS + 1), ampI = new Float64Array(SUB_BLOCKS + 1);
 
   /** the amplitude of the signal at the block edges, if it starts at audio[at] */
-  function amplitude(audio, at) {
+  function amplitude(audio, at, {blocks, sum, blockC, blockS, turnC, turnS, startGain, stopGain}) {
+    const half = blocks/2;
     for (let b = 0, o = 0; b < SUB_BLOCKS; b++, o += SUMS) {
       let yr = 0, yi = 0, cr = 0, ci = 0, sr = 0, si = 0;
       for (let t = 0, i = b*SUB_BLOCK; t < SUB_BLOCK; t++, i++) {
         const x = audio[at + i], r = x*phasorR[i], q = -x*phasorI[i], c = blockC[t], s = blockS[t];
         yr += r; yi += q; cr += r*c; ci += q*c; sr += r*s; si += q*s;
       }
-      const c = turnC[b % FILTER_BLOCKS], s = turnS[b % FILTER_BLOCKS];
+      const c = turnC[b % blocks], s = turnS[b % blocks];
       totals[o + 6] = totals[o] + yr; totals[o + 7] = totals[o + 1] + yi;
       totals[o + 8] = totals[o + 2] + c*cr - s*sr; totals[o + 9] = totals[o + 3] + c*ci - s*si;
       totals[o + 10] = totals[o + 4] + c*sr + s*cr; totals[o + 11] = totals[o + 5] + c*si + s*ci;
     }
-    for (let q = 0; q <= SUB_BLOCKS; q++) {  // the window covers the blocks q - HALF ... q + HALF - 1
-      const a = SUMS*Math.max(q - HALF, 0), b = SUMS*Math.min(q + HALF, SUB_BLOCKS), c = turnC[q % FILTER_BLOCKS], s = turnS[q % FILTER_BLOCKS];
-      let gain = 0.5/filterSum;
-      if (q <= HALF) gain *= startGain[q];
-      if (SUB_BLOCKS - q <= HALF) gain *= stopGain[SUB_BLOCKS - q];
+    for (let q = 0; q <= SUB_BLOCKS; q++) {  // the window covers the blocks q - half ... q + half - 1
+      const a = SUMS*Math.max(q - half, 0), b = SUMS*Math.min(q + half, SUB_BLOCKS), c = turnC[q % blocks], s = turnS[q % blocks];
+      let gain = 0.5/sum;
+      if (q <= half) gain *= startGain[q];
+      if (SUB_BLOCKS - q <= half) gain *= stopGain[SUB_BLOCKS - q];
       ampR[q] = gain*(totals[b] - totals[a] + c*(totals[b + 2] - totals[a + 2]) + s*(totals[b + 4] - totals[a + 4]));
       ampI[q] = gain*(totals[b + 1] - totals[a + 1] + c*(totals[b + 3] - totals[a + 3]) + s*(totals[b + 5] - totals[a + 5]));
     }
@@ -3330,7 +3406,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
    * of the signal, and raw samples past the end of the FFT. */
   function powerLeft(audio, at, first, last, freq, fix) {
     const half = fix ? TRIAL_FFT_FIX : TRIAL_FFT, fft = trialFft[half] ??= new FFT(half);
-    amplitude(audio, at);
+    amplitude(audio, at, normalFilter);
     // silence where the signal is outside the recording; after the signal it always is
     rest.fill(0, 0, Math.min(Math.max(first - at, 0), SIGNAL_SAMPLES));
     rest.fill(0, Math.min(Math.max(last - at, 0), SIGNAL_SAMPLES), SIGNAL_SAMPLES);
@@ -3356,19 +3432,24 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   /** Removes a signal from audio[first ... last - 1].
    *   tones, freq, time: of the signal, time from the start of the recording
-   *   refine: first find the start time that leaves the least power; fix: see powerLeft */
-  function subtractSignal(audio, first, last, {tones, freq, time}, refine = false, fix = false) {
+   *   refine: first find the start time that leaves the least power; fix: see powerLeft
+   *   start: that start time if it is known already, as this function returned it
+   *   long: use the longer filter
+   * Returns the start time found, a place in audio, or null. */
+  function subtractSignal(audio, first, last, {tones, freq, time}, {refine = false, fix = false, start = null, long = false} = {}) {
     // in single precision, so that it is the same sample as in the C version
     let at = first + Math.trunc(Math.fround(Math.fround(time)*SAMPLE_RATE) + 1) - 1;
     makePhasor(tones, freq);
-    if (refine) {
+    if (start !== null) at = start;
+    else if (refine) {
       const [early, now, late] = Array.from({length: TRIALS}, (_, i) => powerLeft(audio, at + (i - 1)*TRIAL_STEP, first, last, freq, fix));
       const shift = -(late - early)/(2*(late + early - 2*now));           // the lowest point of a parabola
-      if (!(Math.abs(shift) <= 1)) return;
+      if (!(Math.abs(shift) <= 1)) return null;
       at += Math.round(TRIAL_STEP*shift);
     }
-    amplitude(audio, at);
+    amplitude(audio, at, long ? longFilter : normalFilter);
     removeFrom(audio, at, audio, at, first, last);
+    return at;
   }
 
   // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
@@ -3379,8 +3460,9 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   //     search  ->  decode every candidate  ->  subtract the signals found.
   // For everything beyond depth 2 one more stage follows: all signals found so far are taken out
   // of fresh audio, with the corrected time refinement, and depth 3 or the channel tracker
-  // (extraDeep) looks at what is left. It only adds messages, so nothing that depth 2 decodes can
-  // be lost.
+  // (extraDeep) looks at what is left. With the tracker it then runs once more, with a longer filter for
+  // the subtraction, which leaves more of the stations that are almost on top of another one. These
+  // stages only add messages, so nothing that depth 2 decodes can be lost.
 
   // A signal can start before the recording or run past its end, so there are zeros around it.
   const FIRST = 27000, LAST = FIRST + SLOT_SAMPLES, AUDIO = LAST + 10000;
@@ -3444,6 +3526,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
         this.#passes(PASSES_FULL, SYNCMIN_EARLY, null, 0);
         this.#fullStage();
         if (extraDeep || depth === DEPTH_DEEP || refineFix) this.#oneMoreStage();
+        if (extraDeep) this.#oneMoreStage(true);
       }
       const messages = this.#messages;
       this.#samples = this.#audio = this.#signals = null;
@@ -3457,21 +3540,21 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       // continue from there, with the end as received
       this.#audio = toAudio(this.#samples);
       this.#audio.set(second.subarray(0, FIRST + MIDDLE_SAMPLES));
-      for (const s of signals) if (!isEarly(s)) subtractSignal(this.#audio, FIRST, LAST, s, true);
+      for (const s of signals) if (!isEarly(s)) subtractSignal(this.#audio, FIRST, LAST, s, {refine: true});
       this.#passes(PASSES_FULL, SYNCMIN_NORMAL, this.#apriori, signals.length);
     }
 
-    /** what goes beyond depth 2, on what is left of the recording */
-    #oneMoreStage() {
+    /** what goes beyond depth 2, on what is left of the recording. long: with the longer filter */
+    #oneMoreStage(long = false) {
       const {depth, extraDeep} = this.#options;
       this.#audio = toAudio(this.#samples);
-      for (const s of this.#signals) subtractSignal(this.#audio, FIRST, LAST, s, true, true);
-      this.#passes(PASSES_FULL, extraDeep ? SYNCMIN_TRACK : depth === DEPTH_DEEP ? SYNCMIN_DEEP : SYNCMIN_NORMAL, this.#apriori, 0, true);
+      for (const s of this.#signals) s.start = subtractSignal(this.#audio, FIRST, LAST, s, {refine: true, fix: true, start: s.start ?? null, long});
+      this.#passes(PASSES_FULL, extraDeep ? SYNCMIN_TRACK : depth === DEPTH_DEEP ? SYNCMIN_DEEP : SYNCMIN_NORMAL, this.#apriori, 0, true, long);
     }
 
     /** Decodes and subtracts the signals in the audio. before: how many of the signals were
-     * already known at the start. beyond: this is the stage that goes beyond depth 2. */
-    #passes(count, threshold, apriori, before, beyond = false) {
+     * already known at the start. beyond: this is a stage that goes beyond depth 2; long: see there. */
+    #passes(count, threshold, apriori, before, beyond = false, long = false) {
       const {low, high, qsoFreq} = this.#options, extraDeep = beyond && this.#options.extraDeep;
       const depth = beyond ? this.#options.depth : Math.min(this.#options.depth, DEPTH_NORMAL), band = this.#band, audio = this.#audio, signals = this.#signals;
       const lowBin = Math.max(Math.round(low/SPEC_DF$1), 1), highBin = Math.round(high/SPEC_DF$1);
@@ -3500,7 +3583,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
         }
         for (const signal of results) {
           this.#add(signal, mine, beyond);
-          subtractSignal(audio, FIRST, LAST, signal);
+          subtractSignal(audio, FIRST, LAST, signal, {long});
         }
       }
     }
@@ -3518,7 +3601,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       mine.add(signal);
       this.#messages.push({
         message: signal.message, snr: Math.round(signal.snr), dt: Math.fround(signal.time - NOMINAL_START), freq: signal.freq,
-        sync: signal.sync, quality: 1 - (signal.errors + signal.distance)/QUAL_SCALE, ap: signal.ap});
+        sync: signal.sync, quality: 1 - (signal.errors + signal.distance)/QUAL_SCALE, ap: signal.ap,
+        extraDeep: beyond && this.#options.extraDeep});
     }
   }
 
@@ -3690,6 +3774,119 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     padded.set(samples);
     out.set(resampler.process(padded).subarray(0, out.length));
     return out;
+  }
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // country.js -- country, zones and position of a callsign, from the file cty.dat (https://www.country-files.com).
+  //
+  // The search is that of WSJT-X and of https://github.com/Ulterior/Callsign-lookup: a callsign that the file lists
+  // by itself, or else the longest prefix that fits.
+
+  const NO_PLACE = /\/[AM]M$/;               // on the sea or in the air: in no country
+  const CALLSIGN = /^(?=.*[0-9])(?=.*[A-Z])[A-Z0-9/]+$/;
+  const UNKNOWN$1 = UNKNOWN_CALL.slice(1, -1);
+  const isCallsign = word => word.length >= CTY_CALL_MIN && word.length <= CTY_CALL_MAX && CALLSIGN.test(word);
+
+  /** The part of a callsign that tells the country: LY1H/P -> LY1H, KH6/LY1H -> KH6 */
+  function countryPart(callsign) {
+    const slash = callsign.indexOf('/');
+    if (slash < 0) return callsign;
+    const left = callsign.slice(0, slash), right = callsign.slice(slash + 1);
+    return right.length >= left.length || CTY_NO_PREFIX.test(right) ? left : right;
+  }
+
+  class Countries {
+    #entries = new Map();                    // prefix, or = and a callsign -> {country, marks}
+
+    /** text: the content of cty.dat */
+    constructor(text) {
+      for (const part of text.split(';')) {
+        const fields = part.split(':').map(field => field.trim());
+        if (fields.length <= CTY_FIELDS) continue;
+        const [name, cqZone, ituZone, continent, latitude, longitude, behind, prefix] = fields, waeOnly = prefix.startsWith('*');
+        const country = {country: name, prefix: waeOnly ? prefix.slice(1) : prefix, continent, cqZone: Number.parseInt(cqZone), ituZone: Number.parseInt(ituZone),
+          latitude: Number.parseFloat(latitude), longitude: 0 - Number.parseFloat(longitude), utcOffset: 0 - Number.parseFloat(behind), waeOnly};
+        for (const field of fields[CTY_FIELDS].split(',')) {
+          const entry = field.trim(), end = entry.search(CTY_MARKS), length = end < 0 ? entry.length : end;
+          if (length) this.#entries.set(entry.slice(0, length), {country, marks: entry.slice(length)});
+        }
+      }
+      if (!this.#entries.size) throw new Error('not a cty.dat');
+    }
+
+    /** What is known about a callsign, or null: {country, prefix, continent, cqZone, ituZone, latitude, longitude, utcOffset, waeOnly}, with
+     * latitude north, longitude east, and utcOffset in hours ahead of UTC */
+    find(callsign) {
+      const entry = callsign.length > CTY_CALL_MAX || NO_PLACE.test(callsign) ? null : this.#entries.get(`=${callsign}`) ?? this.#byPrefix(countryPart(callsign));
+      if (!entry) return null;
+      // the marks behind an entry change some values: (CQ zone) [ITU zone] <latitude/longitude> {continent} ~hours behind UTC~
+      const {marks} = entry, found = {...entry.country}, behind = mark => { const at = marks.indexOf(mark); return at < 0 ? null : marks.slice(at + 1); };
+      const number = (mark, use) => { const text = behind(mark); if (text !== null) use(Number.parseFloat(text)); };
+      number('(', v => { found.cqZone = v; });
+      number('[', v => { found.ituZone = v; });
+      number('<', v => { found.latitude = v; });
+      number('/', v => { found.longitude = 0 - v; });
+      number('~', v => { found.utcOffset = 0 - v; });
+      found.continent = behind('{')?.slice(0, found.continent.length) ?? found.continent;
+      return found;
+    }
+
+    #byPrefix(part) {
+      // KG4 and two letters is Guantanamo Bay; other KG4 callsigns are in the USA
+      if (part.startsWith(CTY_GUANTANAMO) && !CTY_GUANTANAMO_LENGTHS.includes(part.length)) return this.#entries.get(CTY_GUANTANAMO_OTHERS);
+      for (let length = part.length; length > 0; length--) {
+        const entry = this.#entries.get(part.slice(0, length));
+        if (entry) return entry;
+      }
+      return null;
+    }
+  }
+
+  /** The callsign of the station that sends a message, or null if it is unknown. It is the second one, or the first after CQ. */
+  function senderOf(message) {
+    const words = message.replace(/[<>]/g, '').split(' ').filter(word => word), word = i => words[i] ?? '';
+    let sender = '';
+    if (word(1) === WORD_RR73_NEXT) sender = word(3);        // K1ABC RR73; W9XYZ <KH1/KH7Z> -08: one station answers two
+    else {
+      if (word(0) === WORD_TU) words.shift();
+      if (word(0) === WORD_CQ) sender = word(1) === UNKNOWN$1 || isCallsign(word(1)) ? word(1) : word(2);
+      else if ([WORD_DE, WORD_QRZ, UNKNOWN$1].includes(word(0)) || isCallsign(word(0))) sender = word(1);
+    }
+    return isCallsign(sender) ? sender : null;
+  }
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // json.js -- a message as a JSON object on one line, as the decoder program prints it with --json.
+
+  /** The number with a fixed number of decimals. An exact half goes to the even digit, as in
+   * the C version; toFixed() rounds it up. */
+  function fixed(x, decimals) {
+    const text = x.toFixed(decimals), exact = Math.abs(x).toFixed(20).split('.')[1].slice(decimals);
+    if (!/^50*$/.test(exact) || Number(text.at(-1)) % 2 === 0) return text;
+    return (x - Math.sign(x)*10**-decimals/2).toFixed(decimals);
+  }
+
+  const object = members => `{${members.map(([name, value]) => `"${name}": ${value}`).join(', ')}}`;
+
+  function caller(message, countries) {
+    const callsign = senderOf(message);
+    if (!callsign) return null;
+    const found = countries.find(callsign), members = [['callsign', JSON.stringify(callsign)]];
+    if (found) members.push(['country', JSON.stringify(found.country)], ['prefix', JSON.stringify(found.prefix)], ['continent', JSON.stringify(found.continent)],
+      ['cq_zone', found.cqZone], ['itu_zone', found.ituZone], ['latitude', fixed(found.latitude, 2)], ['longitude', fixed(found.longitude, 2)],
+      ['utc_offset', found.utcOffset], ['wae_only', found.waeOnly]);
+    return object(members);
+  }
+
+  /** message: from decode()
+   *  about: what else to put in front, for example {file, index}
+   *  countries: a Countries, to add who sends the message, or null */
+  function messageJson(message, about = {}, countries = null) {
+    const members = Object.entries(about).map(([name, value]) => [name, JSON.stringify(value)]), who = countries && caller(message.message, countries);
+    members.push(['message', JSON.stringify(message.message)], ['snr', message.snr], ['dt', fixed(message.dt, 1)], ['freq', fixed(message.freq, 1)],
+      ['sync', fixed(message.sync, 1)], ['quality', fixed(message.quality, 2)], ['extra_deep', message.extraDeep]);
+    if (who) members.push(['caller', who]);
+    return object(members);
   }
 
   // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
@@ -3920,6 +4117,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   }
 
   exports.Callsigns = Callsigns;
+  exports.Countries = Countries;
   exports.Decoder = Decoder;
   exports.MessageError = MessageError;
   exports.Resampler = Resampler;
@@ -3927,9 +4125,11 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   exports.decode = decode;
   exports.drawSpectrogram = drawSpectrogram;
   exports.encode = encode;
+  exports.messageJson = messageJson;
   exports.messageTones = messageTones;
   exports.readWav = readWav;
   exports.resample = resample;
+  exports.senderOf = senderOf;
   exports.writeWav = writeWav;
 
   return exports;

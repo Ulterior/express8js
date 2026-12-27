@@ -1,9 +1,10 @@
 // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
 // common.js -- what the pages in this folder share: the worker that decodes, the picture of a slot, and the list of
-// its messages with the countries. A page has its own script after this one, with three functions:
+// its messages with the countries. The worker sends the messages as the decoder program prints them with --json, one JSON object
+// per line; the checkbox for the country is its --cty.dat. A page has its own script after this one, with three functions:
 //   isReceiving()   is sound coming in? Only then the clock and the bar of the slot run.
 //   isWanted(slot)   does the picture of this slot still belong on the page?
-//   onDecoded({slot, messages, time, callCount})   called after a slot was decoded and shown
+//   onDecoded({slot, messages, time, callCount})   called after a slot was decoded and shown; messages: from the JSON objects
 'use strict';
 
 const RATE = 12000, SLOT_SECONDS = 15, SLOT_SAMPLES = RATE*SLOT_SECONDS, SLOT_MS = 1000*SLOT_SECONDS, SAMPLES_PER_MS = RATE/1000;
@@ -18,7 +19,14 @@ const LABEL_STEP = 23, LABEL_HEIGHT = 19, LABEL_PAD = 7, LABEL_ARROW = 5, LABEL_
 const RULER_FONT = '11px ui-monospace, Consolas, monospace', LABEL_FONT = '12px system-ui, sans-serif';
 const BLACK = '#000', WHITE = '#fff', BOX_COLOUR = '#ff00ff', TICK_COLOUR = '#808080', TICK_LABEL_COLOUR = '#d0d0d0', LABEL_COLOUR = 'rgba(0, 0, 0, .85)';
 
-const countries = parseCountryList(COUNTRY_LIST);
+const COUNTRY_NAMES = {                    // where cty.dat shortens a name or has an unusual one
+  'Sov Mil Order of Malta': 'Sovereign Military Order of Malta', 'Vienna Intl Ctr': 'Vienna International Centre',
+  'Timor - Leste': 'Timor-Leste', 'Dem. Rep. of the Congo': 'Democratic Republic of the Congo', 'Fed. Rep. of Germany': 'Germany',
+  'Republic of Korea': 'South Korea', 'DPR of Korea': 'North Korea', 'Slovak Republic': 'Slovakia', 'Kingdom of Eswatini': 'Eswatini',
+  'Republic of Kosovo': 'Kosovo', 'Republic of South Sudan': 'South Sudan', 'Amsterdam & St. Paul Is.': 'Amsterdam & St. Paul Islands',
+  'Andaman & Nicobar Is.': 'Andaman & Nicobar Islands', 'N.Z. Subantarctic Is.': 'New Zealand Subantarctic Islands',
+  'Pr. Edward & Marion Is.': 'Prince Edward & Marion Islands'
+};
 
 const $ = id => document.getElementById(id);
 const canvas = $('canvas'), context = canvas.getContext('2d');
@@ -37,23 +45,36 @@ function setStatus(text, error = false) {
 
 /** Runs in the worker. Messages to it:
  *   {type: 'calls', text}                     callsigns from an earlier visit
+ *   {type: 'cty', text}                       cty.dat
+ *   {type: 'countries', on}                   add who sends a message?
  *   {type: 'decode', slot, samples, options, settings}   options for the decoder
- * It answers to 'decode' twice: at once with {slot, picture}, and when it has decoded the slot with {slot, picture, messages, time,
- * calls, callCount}, or {slot, error}. */
+ * It answers to 'decode' twice: at once with {slot, picture}, and when it has decoded the slot with {slot, picture, json, time,
+ * calls, callCount}, or {slot, error}. json has a JSON object for each message, on a line of its own.
+ * To 'countries' it answers with {slot, json} for the last slot. */
 function workerMain(express8js) {
   const decoder = new express8js.Decoder();
+  let countries = null, wanted = false, last = null;       // {slot, messages}
+
+  const jsonOf = messages => messages.map((message, index) => express8js.messageJson(message, {index}, wanted ? countries : null)).join('\n');
 
   function answer(result) {
     if (result.picture) delete result.picture.levels;
     self.postMessage(result, result.picture ? [result.picture.pixels.buffer] : []);
   }
 
-  self.onmessage = ({data: {type, slot, samples, options, settings, text}}) => {
+  self.onmessage = ({data: {type, slot, samples, options, settings, text, on}}) => {
     if (type === 'calls') { decoder.calls.load(text); return; }
+    if (type === 'cty') { countries = new express8js.Countries(text); return; }
+    if (type === 'countries') {
+      wanted = on;
+      if (last) answer({slot: last.slot, json: jsonOf(last.messages)});
+      return;
+    }
     try {
       answer({slot, picture: express8js.drawSpectrogram(samples, [], null, settings)});
       const begin = performance.now(), messages = decoder.decode(samples, options), time = performance.now() - begin;
-      answer({slot, picture: express8js.drawSpectrogram(samples, [], decoder.sync, settings), messages, time,
+      last = {slot, messages};
+      answer({slot, picture: express8js.drawSpectrogram(samples, [], decoder.sync, settings), json: jsonOf(messages), time,
         calls: decoder.calls.toString(), callCount: decoder.calls.size});
     } catch (error) {
       answer({slot, error: error.message});
@@ -64,6 +85,7 @@ function workerMain(express8js) {
 const scriptUrl = text => `data:text/javascript,${encodeURIComponent(text)}`;
 const worker = new Worker(scriptUrl(`(${workerMain})((${createExpress8js})());`));
 let decoding = 0;                          // requests that the worker has not answered yet
+let listed = null;                         // the slot in the list of messages
 
 /** slot: start in ms, or the name of a recording */
 function requestDecode(slot, samples) {
@@ -78,8 +100,13 @@ function requestDecode(slot, samples) {
 
 worker.onmessage = ({data}) => {
   const wanted = isWanted(data.slot);
-  if (!data.messages && !data.error) {     // the picture alone; the messages come later
+  if (data.json !== undefined) data.messages = data.json.split('\n').filter(line => line).map(line => JSON.parse(line));
+  else if (!data.error) {                  // the picture alone; the messages come later
     if (wanted) show({...data, messages: [], decoding: true}, nameOf(data.slot));
+    return;
+  }
+  if (data.messages && !data.picture) {    // the same messages with or without the countries
+    if (data.slot === listed) list(data.messages);
     return;
   }
   decoding--;
@@ -92,7 +119,11 @@ worker.onmessage = ({data}) => {
   const count = data.messages.length;
   if (wanted) show(data, `${nameOf(data.slot)}: ${count} message${count === 1 ? '' : 's'} in ${(data.time/1000).toFixed(2)} s, `
     + `${data.callCount} callsign${data.callCount === 1 ? '' : 's'} known`);
-  if (wanted) list(data);
+  if (wanted) {
+    listed = data.slot;
+    $('listed').textContent = `${nameOf(data.slot)}${count ? '' : ' – no messages'}`;
+    list(data.messages);
+  }
   onDecoded(data);
 };
 
@@ -107,6 +138,9 @@ worker.onerror = event => setStatus(`The decoder has stopped: ${event.message}`,
 {
   const calls = store.get('sessionStorage', CALLS_KEY);
   if (calls) worker.postMessage({type: 'calls', text: calls});
+  worker.postMessage({type: 'cty', text: CTY_DAT});
+  $('countries').onchange = () => worker.postMessage({type: 'countries', on: $('countries').checked});
+  $('countries').onchange();
 }
 
 const nameOf = slot => typeof slot === 'number' ? `${new Date(slot).toISOString().slice(11, 19)} UTC` : slot;
@@ -210,13 +244,19 @@ function drawLabels(messages) {
 
 // ---- the list of messages --------------------------------------------------------------------
 
+/** what is known about the station that sends a message, for the mouse pointer */
+function describe({callsign, continent, cq_zone: cq, itu_zone: itu, utc_offset: ahead}) {
+  if (!continent) return callsign;
+  return `${callsign}: ${continent}, CQ zone ${cq}, ITU zone ${itu}, local time UTC${ahead < 0 ? '\u2212' : '+'}${Math.abs(ahead)}`;
+}
+
 /** Shows the messages of a slot in place of those before. The numbers are the ones in the picture. */
-function list({slot, messages}) {
-  $('listed').textContent = `${nameOf(slot)}${messages.length ? '' : ' – no messages'}`;
-  $('messages').replaceChildren(...messages.map(({snr, dt, freq, message}, index) => {
-    const item = document.createElement('li');
+function list(messages) {
+  $('messages').replaceChildren(...messages.map(({index, snr, dt, freq, message, extra_deep: extra, caller}) => {
+    const item = document.createElement('li'), country = caller?.country ?? '';
     if (message.startsWith('CQ ')) item.className = 'cq';
-    const parts = {number: index, snr, dt: dt.toFixed(1), freq: freq.toFixed(0), text: message, country: findCountry(countries, senderOf(message))};
+    if (caller) item.title = describe(caller);
+    const parts = {number: index, snr: `${snr}${extra ? '*' : ' '}`, dt: dt.toFixed(1), freq: freq.toFixed(0), text: message, country: COUNTRY_NAMES[country] ?? country};
     for (const [name, value] of Object.entries(parts)) {
       const part = document.createElement('span');
       part.className = name;
