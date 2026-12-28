@@ -10,6 +10,13 @@ Two [web pages](#browser) decode live. Try them, there is nothing to install:
 **Decodes signals down to about -23 dB SNR, up to about 1.8 dB weaker than the standard WSJT-X decoder does.** See
 [Sensitivity](https://github.com/Ulterior/express8c#sensitivity) of the C version, which finds the same.
 
+**New in 1.4: faster with several processor cores, and fewer false messages.** A [`ParallelDecoder`](#decode-with-several-workers) shares the
+work with up to 4 workers, in Node.js and in browsers, and finds the same messages. The pages use it, and the program with `--extra-deep`.
+There are fewer
+[false messages](https://github.com/Ulterior/express8c/blob/main/OPTIMIZATIONS.md#more-kinds-of-false-messages) such as `TH0UGZ KL0KTJ/R KC39`
+or `CQ 98E6TVYNCR5`, and a message appears only once if its hashed callsign becomes known within the slot. Depth 3 with `--extra-deep` no longer
+misses the few messages that only depth 3 found; it takes 12% longer for that.
+
 **New in 1.3: [`--extra-deep`](#--extra-deep) finds more, again without losing anything.** It copes better with other stations in the
 way, and finds stations almost on top of a stronger one. A `*` marks what only it finds. `--cty.dat` adds the
 [country of the caller](#country-of-the-caller), and `--json` prints the messages as [JSON](#json). The two [pages](#browser) use that
@@ -21,13 +28,13 @@ JSON, and have a checkbox for the country. 1.3.1 shows fewer
 frequency. Depth 3 and [`--extra-deep`](#--extra-deep) now keep every message that depth 2 finds. Version 1.1.1 found more because
 it no longer [misses strong signals](#why-strong-signals-were-missed).
 
-| Messages in the 54 test recordings | 1.1.0 | 1.1.1 | 1.2.0 | 1.3.0 |
-|---|---|---|---|---|
-| Depth 1 | 343 | 353 | 353 | 353 |
-| Depth 2 | 403 | 417 | 430 | 430 |
-| Depth 3 | 415 | 429 | 447 | 447 |
-| Depth 2, `--extra-deep` | 444 | 458 | 481 | 490 |
-| Depth 3, `--extra-deep` | 448 | 464 | 494 | 501 |
+| Messages in the 54 test recordings | 1.1.0 | 1.1.1 | 1.2.0 | 1.3.0 | 1.4.0 |
+|---|---|---|---|---|---|
+| Depth 1 | 343 | 353 | 353 | 353 | 353 |
+| Depth 2 | 403 | 417 | 430 | 430 | 430 |
+| Depth 3 | 415 | 429 | 447 | 447 | 447 |
+| Depth 2, `--extra-deep` | 444 | 458 | 481 | 490 | 490 |
+| Depth 3, `--extra-deep` | 448 | 464 | 494 | 501 | 502 |
 
 1.2.1 fixes the connection to about half of the KiwiSDR receivers, those at `proxy.kiwisdr.com`, and makes the KiwiSDR page work on
 [GitHub Pages](#github-pages).
@@ -58,22 +65,24 @@ That found 10 to 16 more messages in the 54 test recordings and lost none.
 | Project | Depth 1 ST | Depth 2 ST | Depth 3 ST | Depth 1 MT4 | Depth 2 MT4 | Depth 3 MT4 |
 |---|---|---|---|---|---|---|
 | [express8c](https://github.com/Ulterior/express8c) (C) | 15 ms | 36 ms | 87 ms | 9 ms | 22 ms | 52 ms |
-| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 126 ms | 302 ms | 669 ms | – | – | – |
+| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 123 ms | 285 ms | 629 ms | 97 ms | 236 ms | 485 ms |
 | [express8net](https://github.com/Ulterior/express8net) (C#, .NET 10) | 45 ms | 96 ms | 202 ms | 25 ms | 54 ms | 114 ms |
 | [express8java](https://github.com/Ulterior/express8java) (Java 21) | 73 ms | 148 ms | 297 ms | 39 ms | 81 ms | 169 ms |
 | [express8rust](https://github.com/Ulterior/express8rust) (Rust) | 19 ms | 45 ms | 102 ms | 11 ms | 27 ms | 58 ms |
 
 ST is 1 thread and MT4 is 4 threads, which share the 2 cores here. The times are averages per 15-second recording over the
-54 test recordings, for the decoding alone, once the program has warmed up. express8js always uses 1 thread.
+54 test recordings, for the decoding alone, once the program has warmed up. In express8js, 4 workers
+help the main thread.
 
 All find the same messages: 430 at depth 2 and 447 at depth 3.
 
-With `--extra-deep` all find 490 at depth 2 and 501 at depth 3:
+With `--extra-deep` all find 490 at depth 2. At depth 3 they find 501, and express8c and express8js, which have one more stage there since
+versions 1.4.4 and 1.4.0, find 502:
 
 | Project | Depth 2 ST | Depth 3 ST | Depth 2 MT4 | Depth 3 MT4 |
 |---|---|---|---|---|
-| [express8c](https://github.com/Ulterior/express8c) (C) | 144 ms | 229 ms | 85 ms | 130 ms |
-| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 1200 ms | 1970 ms | – | – |
+| [express8c](https://github.com/Ulterior/express8c) (C) | 144 ms | 259 ms | 87 ms | 148 ms |
+| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 1203 ms | 2217 ms | 839 ms | 1419 ms |
 | [express8net](https://github.com/Ulterior/express8net) (C#, .NET 10) | 313 ms | 458 ms | 176 ms | 253 ms |
 | [express8java](https://github.com/Ulterior/express8java) (Java 21) | 577 ms | 914 ms | 319 ms | 476 ms |
 | [express8rust](https://github.com/Ulterior/express8rust) (Rust) | 174 ms | 283 ms | 102 ms | 160 ms |
@@ -214,16 +223,48 @@ decoder.decode(samples, {apriori: true, myCall: 'LY1H', hisCall: 'K1ABC', qsoFre
 
 - `encode` and `messageTones` throw a `MessageError` if FT8 cannot send the text exactly. Its
   `sent` is what a receiver would show.
-- Decoding takes a few tenths of a second, or up to about two seconds with `extraDeep` at depth 3, during which your program does nothing else. In a
-  server or an interactive program, do it in a worker thread:
+
+### Decode with several workers
+
+A `ParallelDecoder` does the same as a `Decoder`, but shares the work with helpers in workers. Its `decode` returns a promise:
+
+```js
+import {ParallelDecoder} from 'express8js';
+
+const decoder = new ParallelDecoder();     // keep it from slot to slot, too
+const messages = await decoder.decode(samples, {depth: 3, extraDeep: true});
+decoder.close();                           // at the end
+```
+
+It finds the same messages in the same order, with any number of helpers. How much faster it is depends on the band. These are times for one slot on
+2 processor cores; with more cores it gains more:
+
+| | `Decoder` | 2 helpers |
+|---|---|---|
+| The 54 test recordings, depth 2 | 0.29 s | 0.24 s |
+| The 54 test recordings, depth 3 with `extraDeep` | 2.2 s | 1.4 s |
+| A busy band with 60 messages, depth 2 | 1.0 s | 0.7 s |
+| A busy band with 60 messages, depth 3 with `extraDeep` | 10.5 s | 6.0 s |
+
+| Option | Default | Meaning |
+|---|---|---|
+| `workers` | the number of processor cores, at most 4 | Number of helpers; 0 does everything in the calling thread |
+| `calls` | a new table | [Callsigns](#hashed-callsigns) to use |
+| `createWorker` | | A function that starts a helper, for [bundled programs](#in-your-own-page) |
+
+- Starting the helpers takes a few tenths of a second, once. For a single recording they only pay off with `extraDeep`.
+- Each helper takes about 50 MB of memory. In Node.js, idle helpers do not keep the program running.
+- If workers are not possible, or one fails, it goes on without them, and no message gets lost. `decoder.workers` is the number in use.
+- The search for signals and their subtraction stay in the calling thread. In a server or an interactive program, do all of it in a worker of
+  your own, so that nothing else has to wait:
 
 ```js
 // decode-worker.js:  new Worker('./decode-worker.js'), then postMessage(samples)
 import {parentPort} from 'node:worker_threads';
-import {Decoder} from 'express8js';
+import {ParallelDecoder} from 'express8js';
 
-const decoder = new Decoder();
-parentPort.on('message', samples => parentPort.postMessage(decoder.decode(samples)));
+const decoder = new ParallelDecoder();
+parentPort.on('message', async samples => parentPort.postMessage(await decoder.decode(samples)));
 ```
 
 ## Browser
@@ -234,7 +275,7 @@ folder together: both use the files next to them.
 Both show the messages of the last slot, with the numbers they have in the picture. A `*` after the strength marks what only extra deep
 found. The checkbox *country* shows the country of the station that sends a message; point at a message for its zones and local time.
 
-The decoder runs in a worker, which sends the messages as the [JSON](#json) that the program prints with `--json`, and with the
+The decoder runs in a worker, with up to 4 more that [help it](#decode-with-several-workers). It sends the messages as the [JSON](#json) that the program prints with `--json`, and with the
 checkbox on, `--cty.dat`. The countries are from [cty.dat](https://www.country-files.com) by Jim Reisert AD1C. For a newer one, replace the
 file `cty.dat` in this repository and run `node tools/cty.mjs`, which makes `browser/cty.js`.
 
@@ -305,9 +346,21 @@ addresses with your user name instead of `ulterior`.
 </script>
 ```
 
-With Vite, webpack, esbuild and the like, use `import {Decoder} from 'express8js'` as in Node.js.
+With Vite, webpack, esbuild and the like, use `import {Decoder} from 'express8js'` as in Node.js. A [`ParallelDecoder`](#decode-with-several-workers)
+needs a small file of its own for the helpers there; without it, it works without helpers:
 
-- Decode in a worker, so that the page does not stop meanwhile. A worker loads the same file with
+```js
+// helper.js
+import {startHelper} from 'express8js';
+startHelper(self);
+```
+
+```js
+const createWorker = () => new Worker(new URL('./helper.js', import.meta.url), {type: 'module'});
+const decoder = new ParallelDecoder({createWorker});
+```
+
+- Decode in a worker, so that the page does not stop meanwhile, also with a `ParallelDecoder`: it can start its helpers from there. A worker loads the same file with
   `importScripts('express8js.js')`.
 - Browsers deliver sound at 44100 or 48000 samples per second. A `Resampler` converts it piece by
   piece:
@@ -338,7 +391,7 @@ That also updates `browser/express8js.js`, which both pages use.
 ## Decoder program
 
 ```
-express8js-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--extra-deep] [--json] [--cty.dat[=FILE]]
+express8js-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--extra-deep] [--json] [--cty.dat[=FILE]] [--threads N]
 ```
 
 | Argument | Default | Meaning |
@@ -352,6 +405,7 @@ express8js-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--extra-deep] [
 | `--json` | off | Print each message as a [JSON](#json) object |
 | `--cty.dat` | off | Add the [country of the caller](#country-of-the-caller) |
 | `--cty.dat=FILE` | off | The same with your own `cty.dat` |
+| `--threads N` | 1, or up to 4 with `--extra-deep` | Number of [workers](#decode-with-several-workers); 1 does without them. `FT8_NTHREADS=N` in the environment does the same for all runs |
 
 The `--` options can stand anywhere. The others go by position, so to give a callsign
 file you must also give the depth. **The default depth of the program is 1, that of the library
@@ -419,7 +473,7 @@ The times are for a decoder that stays in memory, on the server described at the
 ### `--extra-deep`
 
 Decodes signals that are 0.8 to 1.4 dB weaker than depth 2 does, and many more next to strong ones, but takes
-about 4 times as long. It works in four steps:
+about 4 times as long. It works in these steps:
 
 1. It runs the normal decoder at depth 2 and keeps every message, so nothing it finds can get lost.
 2. It takes these signals out of the recording with refined timing, and looks at what is left in another way. The normal
@@ -428,6 +482,7 @@ about 4 times as long. It works in four steps:
 3. If a signal is there but does not decode, it tries more: as if another station hit some of the tones, with the noise of each tone
    measured by itself, and 5 or 10 ms beside the best time. At depth 3 it goes up to 15 ms and 0.5 Hz beside it.
 4. It takes the signals out once more, in a way that leaves stations only a few Hz away in place, and looks again.
+5. At depth 3 it looks at what is still left as depth 3 does without the option.
 
 In the output a `*` after the SNR, like `-24*`, marks the messages that only the steps 2 to 4 found.
 
@@ -443,10 +498,10 @@ Synthetic signals at depth 2, each decoded with and without the option:
 | Next to a strong signal | 66.7% | 84.0% | – |
 | Busy band | 71.2% | 79.0% | – |
 
-- In the 54 test recordings it finds 60 more messages than depth 2 and loses none. With depth 3 it finds 71 more.
+- In the 54 test recordings it finds 60 more messages than depth 2 and loses none. With depth 3 it finds 72 more.
 - It works at depth 2 and 3. If you give no depth, the program uses depth 2.
-- Of 33,974 synthetic signals it gained 3,695 at depth 2 and 4,159 at depth 3, and lost none that depth 2 finds. A signal
-  that only depth 3 without the option finds can be missing, but that is rare.
+- Of 33,974 synthetic signals it gained 3,695 at depth 2 and 4,159 at depth 3, and lost none that depth 2 finds.
+- In 1,788 slots from a KiwiSDR it adds 3,699 messages to the 38,233 of depth 3. It misses one, a false one. (Measured with express8c.)
 - False decodes in these 2,450 synthetic recordings: 16 at depth 2 instead of 6, and 17 at depth 3 instead of 11. In
   3,000 recordings of noise alone there were none.
 - `--refine-fix` of earlier versions (`refineFix` in the library) still works at depth 2. Depth 3 and `--extra-deep` include it.
@@ -473,7 +528,7 @@ The file is created if it does not exist. It is the same format as in the C vers
 |---|---|
 | 0 | Decoded, even if no message was found, or the picture or callsign file could not be written |
 | 1 | The WAV file cannot be opened or has the wrong format, or `cty.dat` cannot be read |
-| 2 | No arguments, an unknown option or a wrong depth |
+| 2 | No arguments, an unknown option, or a wrong depth or number of threads |
 
 ## Spectrogram
 
@@ -556,8 +611,9 @@ npm test
 ```
 
 The tests decode the 54 recordings in `test/recordings` at depth 2 and 3 and compare them with the
-reference results in `test/expected`, which are those of express8c 1.4.1. They also send every form of message through the encoder and back, and check
-the programs, the connection to a KiwiSDR, and the built files if there are any. Tested with Node.js 18, 20 and 22.
+reference results in `test/expected`, which are those of express8c 1.4.5. They also send every form of message through the encoder and back, and check
+the programs, the connection to a KiwiSDR, and the built files if there are any. `ParallelDecoder` has to give the same
+as `Decoder`, also when its helpers fail. Tested with Node.js 18, 20, 22 and 24.
 
 `src/constants.js` holds the constants: protocol values, decoder settings, message fields and exit
 codes.

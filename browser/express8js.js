@@ -1,9 +1,10 @@
-/*! express8js 1.3.1, FT8 decoder and encoder. Copyright (C) 2026 Leo, LY1H. License: GPL-3.0-only.
+/*! express8js 1.4.0, FT8 decoder and encoder. Copyright (C) 2026 Leo, LY1H. License: GPL-3.0-only.
  * Source code, license and credits: https://github.com/Ulterior/express8js */
-var createExpress8js = () => {
+var createExpress8js = function express8jsCode() {
 var library = (function (exports) {
   'use strict';
 
+  var _documentCurrentScript = typeof document !== 'undefined' ? document.currentScript : null;
   // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
   // All constants of the decoder and the encoder.
 
@@ -102,7 +103,7 @@ var library = (function (exports) {
   const EARLY_MAX_DT = 0.396;         // s: later signals are not complete at the middle stage
   const PASSES_FAST = 2;              // passes per stage at depth 1 ...
   const PASSES_FULL = 3;              //   ... and at depths 2 and 3
-  const MAX_PASSES = 12;              // searches per recording
+  const MAX_PASSES = 15;              // searches per recording
 
   // band searched, Hz
   const BAND_LOW = 200;
@@ -224,8 +225,10 @@ var library = (function (exports) {
   // model of the channel is exact: this much, and this share of the evidence for a signal
   const TRACK_CHECK_ERRORS = 24;
   const TRACK_CHECK_SLACK = 10;
-  const TRACK_CHECK_SLACK_TEXT = 5; // the same for a free text or telemetry, but not with the tracker
   const TRACK_CHECK_SHARE = 0.01;
+  // Some kinds of message are rare on the air, but random bits are often one, see rareKind(); and a free text or telemetry can be
+  // any bits. These are checked from fewer errors on, and have to be better than chance by this much
+  const TRACK_CHECK_ERRORS_RARE = 16;
 
   // a-priori decoding: the types of known message
   const AP_CQ = 1;                    // CQ ??? ???
@@ -535,6 +538,12 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   // ==== 9  implementation ======================================================
 
+  // ParallelDecoder
+  const WORKERS_MAX = 4;              // helpers, unless told otherwise
+  const BATCHES_MIN = 8;              // a helper gets the candidates of a pass in this many parts, or more: some take much longer
+  const BATCH_MAX = 8;                // candidates in a part
+  const BATCHES_AHEAD = 2;            // parts a helper has at a time
+
   const SYNC_PAD = 56;                // empty places before the spectra of a bin in the sync search: a signal can start earlier ...
   const SYNC_PAD_END = 20;            //   ... or run past the end
   const CODE_WORD_BITS = 32;          // a codeword is a row of 32-bit words
@@ -641,6 +650,9 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     BASE_SEGMENTS: BASE_SEGMENTS,
     BASE_SPECTRA: BASE_SPECTRA,
     BASE_TERMS: BASE_TERMS,
+    BATCHES_AHEAD: BATCHES_AHEAD,
+    BATCHES_MIN: BATCHES_MIN,
+    BATCH_MAX: BATCH_MAX,
     BAUD: BAUD,
     BESSEL_PRECISION: BESSEL_PRECISION,
     BITS_ALTERNATE: BITS_ALTERNATE,
@@ -958,9 +970,9 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     TRACK_ALL: TRACK_ALL,
     TRACK_CALM: TRACK_CALM,
     TRACK_CHECK_ERRORS: TRACK_CHECK_ERRORS,
+    TRACK_CHECK_ERRORS_RARE: TRACK_CHECK_ERRORS_RARE,
     TRACK_CHECK_SHARE: TRACK_CHECK_SHARE,
     TRACK_CHECK_SLACK: TRACK_CHECK_SLACK,
-    TRACK_CHECK_SLACK_TEXT: TRACK_CHECK_SLACK_TEXT,
     TRACK_FAST: TRACK_FAST,
     TRACK_FEEDBACK: TRACK_FEEDBACK,
     TRACK_FEEDBACK_MAX: TRACK_FEEDBACK_MAX,
@@ -1036,6 +1048,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     WORD_R_SP: WORD_R_SP,
     WORD_TU: WORD_TU,
     WORD_TU_SP: WORD_TU_SP,
+    WORKERS_MAX: WORKERS_MAX,
     WSPR_AFFIX_LEN: WSPR_AFFIX_LEN,
     WSPR_CALL_FORM: WSPR_CALL_FORM,
     WSPR_CALL_MAX: WSPR_CALL_MAX,
@@ -1999,6 +2012,21 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   // ---- unpacking -----------------------------------------------------------------
 
+  /** Kinds of message that stations hardly send, but random bits often are: in a standard message /R at a callsign, /P at both, or R
+   * with a locator; the contest messages; and a callsign of the greatest length */
+  function rareKind(bits) {
+    const {i3, n3} = messageType(bits), r = new BitReader(bits);
+    if (i3 === I3_N3) return n3 === N3_FIELD_DAY || n3 === N3_FIELD_DAY_2 || n3 === N3_WSPR;
+    if (i3 === I3_RTTY || i3 === I3_EU_VHF) return true;
+    if (i3 === I3_NONSTANDARD) {
+      r.get(HASH12);
+      const call = r.getBig(CALL58_BITS);              // blanks can be on either side of it
+      return call >= CALL58_BASE**BigInt(CALL_LEN - 1) && call % CALL58_BASE !== 0n;
+    }
+    const suffixes = [0, 1].map(() => { r.get(CALL_BITS); return r.get(1); }), roger = r.get(1), end = r.get(GRID4_BITS);
+    return (i3 === I3_STANDARD ? suffixes.includes(1) : !suffixes.includes(0)) || (roger === 1 && end <= MAX_GRID4);
+  }
+
   /** The text of 77 received bits, or null if they are no valid message. Callsigns are
    * looked up in calls; learn: and also added to it. mine: {myCall, hisCall}, if known. */
   function unpack(bits, calls, {learn = true, myCall = '', hisCall = ''} = {}) {
@@ -2797,12 +2825,12 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
    * near any soft bits if it searches long enough. Among 2^77 messages one is by chance better than the average by a factor of
    * 2^77, so a real one has to be better than that; by less if some bits were known. slack: a real one between strong
    * neighbours can miss that by a little. */
-  function believable(tones, known, slack) {
+  function believable(tones, known, slack, share) {
     const unknown = known ? known.subarray(0, MSG_BITS).filter(k => !k).length : MSG_BITS;
     prepare(tonePower, ampR$1, ampI$1, tones);
     const message = track(ALL_MODELS, tones, null, null), any = track(ALL_MODELS, null, null, null);
     prepare(tonePower, ampR$1, ampI$1);          // as it was
-    return message - any - Math.LN2*unknown >= -slack - TRACK_CHECK_SHARE*any;
+    return message - any - Math.LN2*unknown >= -slack - share*any;
   }
 
   /** Signal-to-noise ratio in dB. noise: power of the noise in a bin of the sync search */
@@ -2819,16 +2847,17 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   const SETS_SHIFTED = [1, 2];               // a small change of frequency only matters over 2 or 3 symbols
 
   /** The error correction has found a codeword, in word: is it a message? Returns the signal, null if not, or TOO_WEAK if other
-   * soft bits will not help. What only depth 3 or a second try finds is checked more strictly. So is a free text, because any random bits are
-   * one. apriori: see aprioriMessages */
+   * soft bits will not help. What only depth 3 or a second try finds is checked more strictly. So are free texts and the kinds of rareKind(),
+   * because random bits often are one. apriori: see aprioriMessages */
   function accept(found, {freq, time, good}, apriori, second, noise, {depth, extraDeep, calls}) {
     const bits = word.slice(0, MSG_BITS);
     if (unpack(bits, calls, {learn: false}) === null) return null;
     const tones = tonesOf(bits), snr = snrOf(tones, noise);
-    if (found.errors > TRACK_CHECK_ERRORS) {
-      const {i3, n3} = messageType(bits), freeText = i3 === I3_N3 && (n3 === N3_FREE_TEXT || n3 === N3_TELEMETRY);
-      const strict = freeText || extraDeep || second || depth === DEPTH_DEEP;
-      if (strict && !believable(tones, apriori && apriori.known, freeText && !extraDeep ? TRACK_CHECK_SLACK_TEXT : TRACK_CHECK_SLACK)) return null;
+    if (found.errors > TRACK_CHECK_ERRORS_RARE) {
+      const {i3, n3} = messageType(bits), freeText = i3 === I3_N3 && (n3 === N3_FREE_TEXT || n3 === N3_TELEMETRY), rare = rareKind(bits);
+      const [slack, share] = rare ? [-5, 0] : freeText ? [-0, 0] : [TRACK_CHECK_SLACK, TRACK_CHECK_SHARE];
+      const check = rare || freeText || (found.errors > TRACK_CHECK_ERRORS && (extraDeep || second || depth === DEPTH_DEEP));
+      if (check && !believable(tones, apriori && apriori.known, slack, share)) return null;
     }
     if (good <= SYNC_WEAK && snr < SNR_MIN$1) return TOO_WEAK;
     return {bits, tones, freq, time, snr: Math.max(snr, SNR_MIN$1), ...found, ap: apriori ? apriori.type : 0};
@@ -3028,6 +3057,26 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
         return moved*moved <= REUSE_CHANGE*(this.#energy[high] - this.#energy[low]);
       });
     }
+  }
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // helper.js -- decode the candidates of a pass: here, or in a worker for a ParallelDecoder.
+  //
+  // Messages to a worker:   {id, spectrum, context}     what all candidates of pass id need
+  //                         {id, first, list}           some of them, the first one is number first
+  // It answers the second:  {id, first, results}
+
+  /** list: {freq, time, noise} of each candidate, see decodeCandidate */
+  const decodeCandidates = (spectrum, list, context) => list.map(({freq, time, noise}) => decodeCandidate(spectrum, freq, time, noise, context));
+
+  /** Makes this worker a helper of a ParallelDecoder. port: self in a browser, parentPort in Node.js */
+  function startHelper(port) {
+    const calls = new Callsigns();           // empty: what a message is does not depend on the callsigns, only its text
+    let pass = null;
+    port.onmessage = ({data: {id, spectrum, context, first, list}}) => {
+      if (spectrum) pass = {spectrum, context: {...context, calls}};
+      else port.postMessage({id, first, results: decodeCandidates(pass.spectrum, list, pass.context)});
+    };
   }
 
   // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
@@ -3471,14 +3520,17 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   // For everything beyond depth 2 one more stage follows: all signals found so far are taken out
   // of fresh audio, with the corrected time refinement, and depth 3 or the channel tracker
   // (extraDeep) looks at what is left. With the tracker it then runs once more, with a longer filter for
-  // the subtraction, which leaves more of the stations that are almost on top of another one. These
-  // stages only add messages, so nothing that depth 2 decodes can be lost.
+  // the subtraction, which leaves more of the stations that are almost on top of another one. At depth 3
+  // a last stage looks at what is still left without the tracker, for the few messages that only depth 3
+  // finds. These stages only add messages, so nothing that depth 2 decodes can be lost.
 
   // A signal can start before the recording or run past its end, so there are zeros around it.
   const FIRST = 27000, LAST = FIRST + SLOT_SAMPLES, AUDIO = LAST + 10000;
 
   /** has the end of a signal arrived by the middle stage? */
   const isEarly = signal => signal.time - NOMINAL_START < EARLY_MAX_DT;
+
+  const sameTones = (a, b) => a.tones.every((tone, i) => tone === b.tones[i]);
 
   /** samples as numbers of the size of 16-bit samples, at most 15 s */
   function toAudio(samples) {
@@ -3520,7 +3572,16 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
     /** Decodes a recording of 15 s: 12000 samples per second, as an Int16Array or as numbers
      * from -1 to 1. Returns the messages in the order they were decoded. */
-    decode(samples, options = {}) {
+    decode(samples, options) {
+      const steps = this.steps(samples, options);
+      let step = steps.next();
+      while (!step.done) step = steps.next(decodeCandidates(step.value.spectrum, step.value.list, step.value.context));
+      return step.value;
+    }
+
+    /** The same in steps, for ParallelDecoder. For each pass it yields {spectrum, list, context}, to be called again with what
+     * decodeCandidates returns for them; at the end it returns the messages. */
+    *steps(samples, options = {}) {
       this.#samples = samples;
       this.#options = checked(options);
       const {depth, extraDeep, refineFix, apriori, myCall, hisCall} = this.#options;
@@ -3531,41 +3592,42 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       this.sync = null;
       this.#audio = toAudio(samples);
       this.#band.reset();
-      if (depth === DEPTH_FAST) this.#passes(PASSES_FAST, SYNCMIN_NORMAL, this.#apriori, 0);
+      if (depth === DEPTH_FAST) yield* this.#passes(PASSES_FAST, SYNCMIN_NORMAL, this.#apriori, 0);
       else {
-        this.#passes(PASSES_FULL, SYNCMIN_EARLY, null, 0);
-        this.#fullStage();
-        if (extraDeep || depth === DEPTH_DEEP || refineFix) this.#oneMoreStage();
-        if (extraDeep) this.#oneMoreStage(true);
+        yield* this.#passes(PASSES_FULL, SYNCMIN_EARLY, null, 0);
+        yield* this.#fullStage();
+        if (extraDeep || depth === DEPTH_DEEP || refineFix) yield* this.#oneMoreStage({tracker: extraDeep});
+        if (extraDeep) yield* this.#oneMoreStage({tracker: true, long: true});
+        if (extraDeep && depth === DEPTH_DEEP) yield* this.#oneMoreStage();
       }
-      const messages = this.#messages;
+      const messages = this.#withoutDoubles();
       this.#samples = this.#audio = this.#signals = null;
       return messages;
     }
 
     /** the middle and the full stage of depth 2, after the first one */
-    #fullStage() {
+    *#fullStage() {
       const signals = [...this.#signals], second = toAudio(this.#samples);
       for (const s of signals) if (isEarly(s)) subtractSignal(second, FIRST, LAST, s);
       // continue from there, with the end as received
       this.#audio = toAudio(this.#samples);
       this.#audio.set(second.subarray(0, FIRST + MIDDLE_SAMPLES));
       for (const s of signals) if (!isEarly(s)) subtractSignal(this.#audio, FIRST, LAST, s, {refine: true});
-      this.#passes(PASSES_FULL, SYNCMIN_NORMAL, this.#apriori, signals.length);
+      yield* this.#passes(PASSES_FULL, SYNCMIN_NORMAL, this.#apriori, signals.length);
     }
 
     /** what goes beyond depth 2, on what is left of the recording. long: with the longer filter */
-    #oneMoreStage(long = false) {
-      const {depth, extraDeep} = this.#options;
+    *#oneMoreStage({tracker = false, long = false} = {}) {
+      const {depth} = this.#options;
       this.#audio = toAudio(this.#samples);
       for (const s of this.#signals) s.start = subtractSignal(this.#audio, FIRST, LAST, s, {refine: true, fix: true, start: s.start ?? null, long});
-      this.#passes(PASSES_FULL, extraDeep ? SYNCMIN_TRACK : depth === DEPTH_DEEP ? SYNCMIN_DEEP : SYNCMIN_NORMAL, this.#apriori, 0, true, long);
+      yield* this.#passes(PASSES_FULL, tracker ? SYNCMIN_TRACK : depth === DEPTH_DEEP ? SYNCMIN_DEEP : SYNCMIN_NORMAL, this.#apriori, 0, {beyond: true, tracker, long});
     }
 
     /** Decodes and subtracts the signals in the audio. before: how many of the signals were
-     * already known at the start. beyond: this is a stage that goes beyond depth 2; long: see there. */
-    #passes(count, threshold, apriori, before, beyond = false, long = false) {
-      const {low, high, qsoFreq} = this.#options, extraDeep = beyond && this.#options.extraDeep;
+     * already known at the start. beyond: this is a stage that goes beyond depth 2, tracker: with the tracker; long: see there. */
+    *#passes(count, threshold, apriori, before, {beyond = false, tracker: extraDeep = false, long = false} = {}) {
+      const {low, high, qsoFreq} = this.#options;
       const depth = beyond ? this.#options.depth : Math.min(this.#options.depth, DEPTH_NORMAL), band = this.#band, audio = this.#audio, signals = this.#signals;
       const lowBin = Math.max(Math.round(low/SPEC_DF$1), 1), highBin = Math.round(high/SPEC_DF$1);
       if (Math.round(SYNC_PERCENTILE*(highBin - lowBin + 1)) < 1) return;
@@ -3583,41 +3645,168 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
         this.sync ??= {match, low: lowBin, threshold};
 
         // All candidates of a pass see the same audio. Their results are used afterwards.
-        const context = {depth: passDepth, extraDeep, calls: this.calls, apriori, qsoFreq}, results = [];
-        for (const candidate of candidates) {
-          if (band.wouldFail(candidate, method, apriori !== null)) continue;
-          const level = noise[Math.round(candidate.freq/SPEC_DF$1) - lowBin];
-          const result = decodeCandidate(band.spectrum, candidate.freq, candidate.time, DB_PER_BEL**((level - BASE_REF_DB)/DB_PER_BEL), context);
-          if (result.failed === undefined) results.push({...result, sync: candidate.sync});
-          else if (result.failed) band.recordFailure(candidate, method, result.failed);
-        }
-        for (const signal of results) {
-          this.#add(signal, mine, beyond);
+        const tried = candidates.filter(candidate => !band.wouldFail(candidate, method, apriori !== null));
+        const list = tried.map(({freq, time}) => ({freq, time, noise: DB_PER_BEL**((noise[Math.round(freq/SPEC_DF$1) - lowBin] - BASE_REF_DB)/DB_PER_BEL)}));
+        const results = yield {spectrum: band.spectrum, list, context: {depth: passDepth, extraDeep, calls: this.calls, apriori, qsoFreq}}, found = [];
+        results.forEach((result, i) => {
+          if (result.failed === undefined) found.push({...result, sync: tried[i].sync});
+          else if (result.failed) band.recordFailure(tried[i], method, result.failed);
+        });
+        for (const signal of found) {
+          this.#add(signal, mine, beyond, extraDeep);
           subtractSignal(audio, FIRST, LAST, signal, {long});
         }
       }
     }
 
     /** keeps a decoded signal if its message is new */
-    #add(signal, mine, beyond) {
+    #add(signal, mine, beyond, extraDeep) {
       const signals = this.#signals;
       signal.message = unpack(signal.bits, this.calls, {myCall: this.#options.myCall, hisCall: this.#options.hisCall});
       // in the last stage a <...> may read differently, so compare the message bits (tones) too
-      const known = signals.find(s => s.message === signal.message
-        || (beyond && s.tones.every((tone, i) => tone === signal.tones[i])));
-      if (known) { mine.add(known); return; }
+      for (const s of signals) {
+        const same = beyond && sameTones(s, signal);
+        if (same) s.message = signal.message;            // the newer text may know the callsign
+        if (same || s.message === signal.message) { mine.add(s); return; }
+      }
       if (signals.length >= MAX_DECODES) return;
       signals.push(signal);
       mine.add(signal);
       this.#messages.push({
         message: signal.message, snr: Math.round(signal.snr), dt: Math.fround(signal.time - NOMINAL_START), freq: signal.freq,
         sync: signal.sync, quality: 1 - (signal.errors + signal.distance)/QUAL_SCALE, ap: signal.ap,
-        extraDeep: beyond && this.#options.extraDeep});
+        extraDeep});
+    }
+
+    /** The messages. If a callsign was heard after the first message that has only its hash, the two texts of one signal differ;
+     * they become one here, with the newer text. */
+    #withoutDoubles() {
+      const signals = this.#signals, messages = this.#messages, first = signals.map(signal => signals.findIndex(s => sameTones(s, signal)));
+      signals.forEach((signal, i) => { messages[first[i]].message = signal.message; });
+      return messages.filter((_, i) => first[i] === i);
     }
   }
 
   /** Decodes one recording, see Decoder. */
   const decode = (samples, options) => new Decoder().decode(samples, options);
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // parallel.js -- a decoder that shares the work with helpers in workers.
+  //
+  // All candidates of a pass see the same audio and do not depend on each other, so the helpers decode them. Search and
+  // subtraction stay here. The results are used in the order of the candidates, so the messages are the same as with Decoder,
+  // with any number of helpers.
+
+  let ParallelDecoder$1 = class ParallelDecoder {
+    #decoder; #create; #size; #workers = []; #passes = 0;
+    #last = Promise.resolve();               // the recording that was given last
+    #failed = null;                          // tells the pass that waits for the helpers that they have failed
+
+    /** calls: see Decoder; workers: number of helpers, 0 for none; createWorker: a function that starts one */
+    constructor({calls, workers = Math.min(globalThis.navigator?.hardwareConcurrency ?? WORKERS_MAX, WORKERS_MAX), createWorker} = {}) {
+      if (!Number.isInteger(workers) || workers < 0) throw new RangeError(`workers must be 0 or more, not ${workers}`);
+      this.#decoder = new Decoder(calls);
+      this.#create = createWorker;
+      this.#size = workers;
+    }
+
+    get calls() { return this.#decoder.calls; }
+    get sync() { return this.#decoder.sync; }
+    /** helpers in use: none before the first recording, after close(), and if workers are not possible here */
+    get workers() { return this.#workers.length; }
+
+    /** Like decode() of Decoder, but returns a promise. Recordings are decoded one after the other. */
+    decode(samples, options) {
+      const result = this.#last.then(() => this.#decode(samples, options));
+      this.#last = result.catch(() => {});
+      return result;
+    }
+
+    /** Ends the helpers. The next recording starts them again. */
+    close() {
+      for (const worker of this.#workers) worker.terminate();
+      this.#workers = [];
+      this.#failed?.();
+    }
+
+    async #decode(samples, options) {
+      const steps = this.#decoder.steps(samples, options);
+      let step = steps.next();
+      if (!step.done) this.#start();
+      while (!step.done) step = steps.next(await this.#share(step.value));
+      return step.value;
+    }
+
+    #start() {
+      if (this.#workers.length) return;
+      try {
+        while (this.#workers.length < this.#size) this.#workers.push(this.#create());
+      } catch {                              // not possible here, for example because of the rules of the page
+        this.#giveUp();
+      }
+      for (const worker of this.#workers) {
+        if (worker.on) worker.on('error', () => this.#giveUp());
+        else worker.onerror = event => { event.preventDefault?.(); this.#giveUp(); };
+      }
+    }
+
+    /** goes on without helpers */
+    #giveUp() {
+      this.#size = 0;
+      this.close();
+    }
+
+    /** the results of the candidates in list */
+    async #share({spectrum, list, context}) {
+      const results = Array(list.length), {calls, ...shared} = context, workers = this.#workers, id = ++this.#passes;
+      if (workers.length && list.length > 1) {
+        const size = Math.min(Math.ceil(list.length/(workers.length*BATCHES_MIN)), BATCH_MAX);
+        let next = 0, left = list.length;
+        const give = worker => {
+          if (next < list.length) worker.postMessage({id, first: next, list: list.slice(next, next + size)});
+          next += size;
+        };
+        await new Promise(resolve => {
+          this.#failed = resolve;
+          for (const worker of workers) {
+            const take = message => {
+              if (message.id !== id) return;
+              message.results.forEach((result, i) => { results[message.first + i] = result; });
+              left -= message.results.length;
+              if (left) give(worker); else resolve();
+            };
+            if (worker.on) { worker.removeAllListeners('message').on('message', take); worker.ref(); }      // Node.js
+            else worker.onmessage = ({data}) => take(data);
+            worker.postMessage({id, spectrum, context: shared});
+            for (let i = 0; i < BATCHES_AHEAD; i++) give(worker);        // one to do while the next one is on its way
+          }
+        });
+        this.#failed = null;
+        for (const worker of workers) worker.unref?.();                    // an idle helper does not keep the program running
+        if (!left) return results;
+      }
+      const missing = list.map((_, i) => i).filter(i => !results[i]);
+      decodeCandidates(spectrum, missing.map(i => list[i]), context).forEach((result, k) => { results[missing[k]] = result; });
+      return results;
+    }
+  };
+
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // worker-browser.js -- start a helper in a browser, from the code of the library itself.
+  /* global express8jsCode */                // the function of the file for <script> tags
+
+  const script = text => `data:text/javascript,${encodeURIComponent(text)}`;
+
+  function createWorker() {
+    // the file for <script> tags: the function around the library is its whole code, see rollup.config.js. As a data: address it
+    // also works on a page that was opened from a folder.
+    if (typeof express8jsCode === 'function') return new Worker(script(`(${express8jsCode})().startHelper(self);`));
+    // the module: a worker that imports it again
+    const url = URL.createObjectURL(new Blob([`import {startHelper} from ${JSON.stringify((_documentCurrentScript && _documentCurrentScript.tagName.toUpperCase() === 'SCRIPT' && _documentCurrentScript.src || new URL('express8js.js', document.baseURI).href))}; startHelper(self);`], {type: 'text/javascript'}));
+    const worker = new Worker(url, {type: 'module'});
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    return worker;
+  }
 
   // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
   // encoder.js -- from the text of a message to its audio.
@@ -4126,10 +4315,18 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     }
   }
 
+  // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+  // browser.js -- what programs can import in a browser: all of common.js, and the decoder with workers.
+
+  class ParallelDecoder extends ParallelDecoder$1 {
+    constructor(options) { super({createWorker, ...options}); }
+  }
+
   exports.Callsigns = Callsigns;
   exports.Countries = Countries;
   exports.Decoder = Decoder;
   exports.MessageError = MessageError;
+  exports.ParallelDecoder = ParallelDecoder;
   exports.Resampler = Resampler;
   exports.SPECTROGRAM_DEFAULTS = SPECTROGRAM_DEFAULTS;
   exports.decode = decode;
@@ -4140,6 +4337,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   exports.readWav = readWav;
   exports.resample = resample;
   exports.senderOf = senderOf;
+  exports.startHelper = startHelper;
   exports.writeWav = writeWav;
 
   return exports;

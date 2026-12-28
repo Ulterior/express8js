@@ -7,11 +7,13 @@
 // For everything beyond depth 2 one more stage follows: all signals found so far are taken out
 // of fresh audio, with the corrected time refinement, and depth 3 or the channel tracker
 // (extraDeep) looks at what is left. With the tracker it then runs once more, with a longer filter for
-// the subtraction, which leaves more of the stations that are almost on top of another one. These
-// stages only add messages, so nothing that depth 2 decodes can be lost.
+// the subtraction, which leaves more of the stations that are almost on top of another one. At depth 3
+// a last stage looks at what is still left without the tracker, for the few messages that only depth 3
+// finds. These stages only add messages, so nothing that depth 2 decodes can be lost.
 import * as C from './constants.js';
-import {aprioriMessages, decodeCandidate} from './candidate.js';
+import {aprioriMessages} from './candidate.js';
 import {Band} from './band.js';
+import {decodeCandidates} from './helper.js';
 import {Search} from './search.js';
 import {subtractSignal} from './subtract.js';
 import {unpack} from './message.js';
@@ -22,6 +24,8 @@ const FIRST = 27000, LAST = FIRST + C.SLOT_SAMPLES, AUDIO = LAST + 10000;
 
 /** has the end of a signal arrived by the middle stage? */
 const isEarly = signal => signal.time - C.NOMINAL_START < C.EARLY_MAX_DT;
+
+const sameTones = (a, b) => a.tones.every((tone, i) => tone === b.tones[i]);
 
 /** samples as numbers of the size of 16-bit samples, at most 15 s */
 function toAudio(samples) {
@@ -63,7 +67,16 @@ export class Decoder {
 
   /** Decodes a recording of 15 s: 12000 samples per second, as an Int16Array or as numbers
    * from -1 to 1. Returns the messages in the order they were decoded. */
-  decode(samples, options = {}) {
+  decode(samples, options) {
+    const steps = this.steps(samples, options);
+    let step = steps.next();
+    while (!step.done) step = steps.next(decodeCandidates(step.value.spectrum, step.value.list, step.value.context));
+    return step.value;
+  }
+
+  /** The same in steps, for ParallelDecoder. For each pass it yields {spectrum, list, context}, to be called again with what
+   * decodeCandidates returns for them; at the end it returns the messages. */
+  *steps(samples, options = {}) {
     this.#samples = samples;
     this.#options = checked(options);
     const {depth, extraDeep, refineFix, apriori, myCall, hisCall} = this.#options;
@@ -74,41 +87,42 @@ export class Decoder {
     this.sync = null;
     this.#audio = toAudio(samples);
     this.#band.reset();
-    if (depth === C.DEPTH_FAST) this.#passes(C.PASSES_FAST, C.SYNCMIN_NORMAL, this.#apriori, 0);
+    if (depth === C.DEPTH_FAST) yield* this.#passes(C.PASSES_FAST, C.SYNCMIN_NORMAL, this.#apriori, 0);
     else {
-      this.#passes(C.PASSES_FULL, C.SYNCMIN_EARLY, null, 0);
-      this.#fullStage();
-      if (extraDeep || depth === C.DEPTH_DEEP || refineFix) this.#oneMoreStage();
-      if (extraDeep) this.#oneMoreStage(true);
+      yield* this.#passes(C.PASSES_FULL, C.SYNCMIN_EARLY, null, 0);
+      yield* this.#fullStage();
+      if (extraDeep || depth === C.DEPTH_DEEP || refineFix) yield* this.#oneMoreStage({tracker: extraDeep});
+      if (extraDeep) yield* this.#oneMoreStage({tracker: true, long: true});
+      if (extraDeep && depth === C.DEPTH_DEEP) yield* this.#oneMoreStage();
     }
-    const messages = this.#messages;
+    const messages = this.#withoutDoubles();
     this.#samples = this.#audio = this.#signals = null;
     return messages;
   }
 
   /** the middle and the full stage of depth 2, after the first one */
-  #fullStage() {
+  *#fullStage() {
     const signals = [...this.#signals], second = toAudio(this.#samples);
     for (const s of signals) if (isEarly(s)) subtractSignal(second, FIRST, LAST, s);
     // continue from there, with the end as received
     this.#audio = toAudio(this.#samples);
     this.#audio.set(second.subarray(0, FIRST + C.MIDDLE_SAMPLES));
     for (const s of signals) if (!isEarly(s)) subtractSignal(this.#audio, FIRST, LAST, s, {refine: true});
-    this.#passes(C.PASSES_FULL, C.SYNCMIN_NORMAL, this.#apriori, signals.length);
+    yield* this.#passes(C.PASSES_FULL, C.SYNCMIN_NORMAL, this.#apriori, signals.length);
   }
 
   /** what goes beyond depth 2, on what is left of the recording. long: with the longer filter */
-  #oneMoreStage(long = false) {
-    const {depth, extraDeep} = this.#options;
+  *#oneMoreStage({tracker = false, long = false} = {}) {
+    const {depth} = this.#options;
     this.#audio = toAudio(this.#samples);
     for (const s of this.#signals) s.start = subtractSignal(this.#audio, FIRST, LAST, s, {refine: true, fix: true, start: s.start ?? null, long});
-    this.#passes(C.PASSES_FULL, extraDeep ? C.SYNCMIN_TRACK : depth === C.DEPTH_DEEP ? C.SYNCMIN_DEEP : C.SYNCMIN_NORMAL, this.#apriori, 0, true, long);
+    yield* this.#passes(C.PASSES_FULL, tracker ? C.SYNCMIN_TRACK : depth === C.DEPTH_DEEP ? C.SYNCMIN_DEEP : C.SYNCMIN_NORMAL, this.#apriori, 0, {beyond: true, tracker, long});
   }
 
   /** Decodes and subtracts the signals in the audio. before: how many of the signals were
-   * already known at the start. beyond: this is a stage that goes beyond depth 2; long: see there. */
-  #passes(count, threshold, apriori, before, beyond = false, long = false) {
-    const {low, high, qsoFreq} = this.#options, extraDeep = beyond && this.#options.extraDeep;
+   * already known at the start. beyond: this is a stage that goes beyond depth 2, tracker: with the tracker; long: see there. */
+  *#passes(count, threshold, apriori, before, {beyond = false, tracker: extraDeep = false, long = false} = {}) {
+    const {low, high, qsoFreq} = this.#options;
     const depth = beyond ? this.#options.depth : Math.min(this.#options.depth, C.DEPTH_NORMAL), band = this.#band, audio = this.#audio, signals = this.#signals;
     const lowBin = Math.max(Math.round(low/C.SPEC_DF), 1), highBin = Math.round(high/C.SPEC_DF);
     if (Math.round(C.SYNC_PERCENTILE*(highBin - lowBin + 1)) < 1) return;
@@ -126,36 +140,45 @@ export class Decoder {
       this.sync ??= {match, low: lowBin, threshold};
 
       // All candidates of a pass see the same audio. Their results are used afterwards.
-      const context = {depth: passDepth, extraDeep, calls: this.calls, apriori, qsoFreq}, results = [];
-      for (const candidate of candidates) {
-        if (band.wouldFail(candidate, method, apriori !== null)) continue;
-        const level = noise[Math.round(candidate.freq/C.SPEC_DF) - lowBin];
-        const result = decodeCandidate(band.spectrum, candidate.freq, candidate.time, C.DB_PER_BEL**((level - C.BASE_REF_DB)/C.DB_PER_BEL), context);
-        if (result.failed === undefined) results.push({...result, sync: candidate.sync});
-        else if (result.failed) band.recordFailure(candidate, method, result.failed);
-      }
-      for (const signal of results) {
-        this.#add(signal, mine, beyond);
+      const tried = candidates.filter(candidate => !band.wouldFail(candidate, method, apriori !== null));
+      const list = tried.map(({freq, time}) => ({freq, time, noise: C.DB_PER_BEL**((noise[Math.round(freq/C.SPEC_DF) - lowBin] - C.BASE_REF_DB)/C.DB_PER_BEL)}));
+      const results = yield {spectrum: band.spectrum, list, context: {depth: passDepth, extraDeep, calls: this.calls, apriori, qsoFreq}}, found = [];
+      results.forEach((result, i) => {
+        if (result.failed === undefined) found.push({...result, sync: tried[i].sync});
+        else if (result.failed) band.recordFailure(tried[i], method, result.failed);
+      });
+      for (const signal of found) {
+        this.#add(signal, mine, beyond, extraDeep);
         subtractSignal(audio, FIRST, LAST, signal, {long});
       }
     }
   }
 
   /** keeps a decoded signal if its message is new */
-  #add(signal, mine, beyond) {
+  #add(signal, mine, beyond, extraDeep) {
     const signals = this.#signals;
     signal.message = unpack(signal.bits, this.calls, {myCall: this.#options.myCall, hisCall: this.#options.hisCall});
     // in the last stage a <...> may read differently, so compare the message bits (tones) too
-    const known = signals.find(s => s.message === signal.message
-      || (beyond && s.tones.every((tone, i) => tone === signal.tones[i])));
-    if (known) { mine.add(known); return; }
+    for (const s of signals) {
+      const same = beyond && sameTones(s, signal);
+      if (same) s.message = signal.message;            // the newer text may know the callsign
+      if (same || s.message === signal.message) { mine.add(s); return; }
+    }
     if (signals.length >= C.MAX_DECODES) return;
     signals.push(signal);
     mine.add(signal);
     this.#messages.push({
       message: signal.message, snr: Math.round(signal.snr), dt: Math.fround(signal.time - C.NOMINAL_START), freq: signal.freq,
       sync: signal.sync, quality: 1 - (signal.errors + signal.distance)/C.QUAL_SCALE, ap: signal.ap,
-      extraDeep: beyond && this.#options.extraDeep});
+      extraDeep});
+  }
+
+  /** The messages. If a callsign was heard after the first message that has only its hash, the two texts of one signal differ;
+   * they become one here, with the newer text. */
+  #withoutDoubles() {
+    const signals = this.#signals, messages = this.#messages, first = signals.map(signal => signals.findIndex(s => sameTones(s, signal)));
+    signals.forEach((signal, i) => { messages[first[i]].message = signal.message; });
+    return messages.filter((_, i) => first[i] === i);
   }
 }
 

@@ -43,7 +43,7 @@ function setStatus(text, error = false) {
 
 // ---- the worker --------------------------------------------------------------------------
 
-/** Runs in the worker. Messages to it:
+/** Runs in the worker, which starts more of them to help with the decoding. Messages to it:
  *   {type: 'calls', text}                     callsigns from an earlier visit
  *   {type: 'cty', text}                       cty.dat
  *   {type: 'countries', on}                   add who sends a message?
@@ -52,7 +52,7 @@ function setStatus(text, error = false) {
  * calls, callCount}, or {slot, error}. json has a JSON object for each message, on a line of its own.
  * To 'countries' it answers with {slot, json} for the last slot. */
 function workerMain(express8js) {
-  const decoder = new express8js.Decoder();
+  const decoder = new express8js.ParallelDecoder();
   let countries = null, wanted = false, last = null;       // {slot, messages}
 
   const jsonOf = messages => messages.map((message, index) => express8js.messageJson(message, {index}, wanted ? countries : null)).join('\n');
@@ -62,7 +62,7 @@ function workerMain(express8js) {
     self.postMessage(result, result.picture ? [result.picture.pixels.buffer] : []);
   }
 
-  self.onmessage = ({data: {type, slot, samples, options, settings, text, on}}) => {
+  self.onmessage = async ({data: {type, slot, samples, options, settings, text, on}}) => {
     if (type === 'calls') { decoder.calls.load(text); return; }
     if (type === 'cty') { countries = new express8js.Countries(text); return; }
     if (type === 'countries') {
@@ -72,7 +72,7 @@ function workerMain(express8js) {
     }
     try {
       answer({slot, picture: express8js.drawSpectrogram(samples, [], null, settings)});
-      const begin = performance.now(), messages = decoder.decode(samples, options), time = performance.now() - begin;
+      const begin = performance.now(), messages = await decoder.decode(samples, options), time = performance.now() - begin;
       last = {slot, messages};
       answer({slot, picture: express8js.drawSpectrogram(samples, [], decoder.sync, settings), json: jsonOf(messages), time,
         calls: decoder.calls.toString(), callCount: decoder.calls.size});

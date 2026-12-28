@@ -96,7 +96,7 @@ export const MIDDLE_SAMPLES = 47*3456;
 export const EARLY_MAX_DT = 0.396;         // s: later signals are not complete at the middle stage
 export const PASSES_FAST = 2;              // passes per stage at depth 1 ...
 export const PASSES_FULL = 3;              //   ... and at depths 2 and 3
-export const MAX_PASSES = 12;              // searches per recording
+export const MAX_PASSES = 15;              // searches per recording
 
 // band searched, Hz
 export const BAND_LOW = 200;
@@ -218,8 +218,12 @@ export const TRACK_ALL = 25;               // with all models
 // model of the channel is exact: this much, and this share of the evidence for a signal
 export const TRACK_CHECK_ERRORS = 24;
 export const TRACK_CHECK_SLACK = 10;
-export const TRACK_CHECK_SLACK_TEXT = 5; // the same for a free text or telemetry, but not with the tracker
 export const TRACK_CHECK_SHARE = 0.01;
+// Some kinds of message are rare on the air, but random bits are often one, see rareKind(); and a free text or telemetry can be
+// any bits. These are checked from fewer errors on, and have to be better than chance by this much
+export const TRACK_CHECK_ERRORS_RARE = 16;
+export const TRACK_CHECK_LEAST_RARE = 5;
+export const TRACK_CHECK_LEAST_TEXT = 0;
 
 // a-priori decoding: the types of known message
 export const AP_CQ = 1;                    // CQ ??? ???
@@ -477,6 +481,9 @@ export const CSV_HEADER = 'filename, index, message, sync, SNR, dr, freq, nap, q
 export const CSV_COUNTRY = 'country';      // with --cty.dat, the last column
 export const CSV_SEPARATOR = ', ';
 export const EXTRA_DEEP_MARK = '*';        // after the SNR of a message that only --extra-deep finds
+export const OPT_THREADS = '--threads';
+export const ENV_THREADS = 'FT8_NTHREADS';
+export const THREADS_FORM = /^[1-9]\d{0,2}$/;
 export const ENV_SPECTROGRAM = 'FT8_SPECTROGRAM';
 export const ENV_SPEC_FMIN = 'FT8_SPEC_FMIN';
 export const ENV_SPEC_FMAX = 'FT8_SPEC_FMAX';
@@ -625,6 +632,12 @@ export const BYTE_VALUES = 256;
 export const BYTE_MASK = 0xff;
 
 // ==== 9  implementation ======================================================
+
+// ParallelDecoder
+export const WORKERS_MAX = 4;              // helpers, unless told otherwise
+export const BATCHES_MIN = 8;              // a helper gets the candidates of a pass in this many parts, or more: some take much longer
+export const BATCH_MAX = 8;                // candidates in a part
+export const BATCHES_AHEAD = 2;            // parts a helper has at a time
 
 export const SYNC_PAD = 56;                // empty places before the spectra of a bin in the sync search: a signal can start earlier ...
 export const SYNC_PAD_END = 20;            //   ... or run past the end

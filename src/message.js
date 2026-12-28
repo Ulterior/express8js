@@ -326,6 +326,21 @@ const isCq = word => word === C.WORD_CQ || word.startsWith(C.WORD_CQ_SP);
 
 // ---- unpacking -----------------------------------------------------------------
 
+/** Kinds of message that stations hardly send, but random bits often are: in a standard message /R at a callsign, /P at both, or R
+ * with a locator; the contest messages; and a callsign of the greatest length */
+export function rareKind(bits) {
+  const {i3, n3} = messageType(bits), r = new BitReader(bits);
+  if (i3 === C.I3_N3) return n3 === C.N3_FIELD_DAY || n3 === C.N3_FIELD_DAY_2 || n3 === C.N3_WSPR;
+  if (i3 === C.I3_RTTY || i3 === C.I3_EU_VHF) return true;
+  if (i3 === C.I3_NONSTANDARD) {
+    r.get(C.HASH12);
+    const call = r.getBig(C.CALL58_BITS);              // blanks can be on either side of it
+    return call >= CALL58_BASE**BigInt(C.CALL_LEN - 1) && call % CALL58_BASE !== 0n;
+  }
+  const suffixes = [0, 1].map(() => { r.get(C.CALL_BITS); return r.get(1); }), roger = r.get(1), end = r.get(C.GRID4_BITS);
+  return (i3 === C.I3_STANDARD ? suffixes.includes(1) : !suffixes.includes(0)) || (roger === 1 && end <= C.MAX_GRID4);
+}
+
 /** The text of 77 received bits, or null if they are no valid message. Callsigns are
  * looked up in calls; learn: and also added to it. mine: {myCall, hisCall}, if known. */
 export function unpack(bits, calls, {learn = true, myCall = '', hisCall = ''} = {}) {

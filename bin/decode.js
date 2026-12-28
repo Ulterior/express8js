@@ -3,11 +3,13 @@
 // decode.js -- command-line decoder: a WAV file of 15 s in, one line per message out.
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {isMainThread} from 'node:worker_threads';
 import * as C from '../src/constants.js';
 import {fixed} from '../src/json.js';
-import {Countries, Decoder, messageJson, readWav, senderOf, spectrogramPng, drawSpectrogram, SPECTROGRAM_DEFAULTS} from '../src/index.js';
+import {Countries, messageJson, ParallelDecoder, readWav, senderOf, spectrogramPng, drawSpectrogram, SPECTROGRAM_DEFAULTS} from '../src/index.js';
+export {startHelper} from '../src/index.js';            // the helpers import this file, see src/worker-node.js
 
-const USAGE = 'usage: express8js-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--extra-deep] [--json] [--cty.dat[=FILE]]';
+const USAGE = 'usage: express8js-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--extra-deep] [--json] [--cty.dat[=FILE]] [--threads N]';
 
 /** settings of the spectrogram from the environment */
 function pictureSettings(env) {
@@ -56,15 +58,17 @@ function linesOf(messages, file, json, countries) {
   return [[C.CSV_HEADER, ...countries ? [C.CSV_COUNTRY] : []].join(C.CSV_SEPARATOR), ...rows];
 }
 
-function main(args, env) {
+async function main(args, env) {
   const begin = performance.now(), words = [];
-  let picture = null, extraDeep = false, refineFix = false, json = false, countryFile = null;
-  for (const arg of args) {
+  let picture = null, extraDeep = false, refineFix = false, json = false, countryFile = null, threads = env[C.ENV_THREADS];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
     if (arg === C.OPT_EXTRA_DEEP) extraDeep = true;
     else if (arg === C.OPT_REFINE_FIX) refineFix = true;     // for command lines made for earlier versions
     else if (arg === C.OPT_JSON) json = true;
     else if (arg === C.OPT_CTY) countryFile = '';
     else if (arg.startsWith(C.OPT_CTY_FILE)) countryFile = arg.slice(C.OPT_CTY_FILE.length);
+    else if (arg === C.OPT_THREADS) threads = args[++i] ?? '';
     else if (arg === C.OPT_PNG) picture = '';
     else if (arg.startsWith(C.OPT_PNG_FILE)) picture = arg.slice(C.OPT_PNG_FILE.length);
     else if (arg.startsWith(C.OPT_SHORT) && arg !== C.STD_STREAM) {
@@ -87,6 +91,11 @@ function main(args, env) {
     return C.EXIT_USAGE;
   }
 
+  if (threads !== undefined && !C.THREADS_FORM.test(threads)) {
+    console.error(`the number of threads must be 1 or more, not "${threads}"\n${USAGE}`);
+    return C.EXIT_USAGE;
+  }
+
   let samples, countries = null;
   try {
     if (countryFile !== null) countries = readCountries(countryFile);
@@ -98,9 +107,12 @@ function main(args, env) {
     return C.EXIT_BAD_INPUT;
   }
 
-  const decoder = new Decoder();
+  // For one recording, starting helpers takes longer than they save, except with extraDeep. With one thread this one does it all.
+  const alone = threads === undefined ? !extraDeep : threads === '1';
+  const decoder = new ParallelDecoder(alone ? {workers: 0} : threads === undefined ? {} : {workers: Number(threads)});
   if (callFile && existsSync(callFile)) decoder.calls.load(readFileSync(callFile, C.TEXT_CODING));
-  const messages = decoder.decode(samples, {depth: Number(depth), extraDeep, refineFix}).slice(0, C.MAX_RESULTS);
+  const messages = (await decoder.decode(samples, {depth: Number(depth), extraDeep, refineFix})).slice(0, C.MAX_RESULTS);
+  decoder.close();
   for (const line of linesOf(messages, file, json, countries)) console.log(line);
 
   if (callFile) {
@@ -122,4 +134,4 @@ function main(args, env) {
   return C.EXIT_OK;
 }
 
-process.exitCode = main(process.argv.slice(2), process.env);
+if (isMainThread) process.exitCode = await main(process.argv.slice(2), process.env);

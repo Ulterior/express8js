@@ -101,6 +101,37 @@ export class Decoder {
   decode(samples: Samples, options?: DecodeOptions): Message[];
 }
 
+/** a worker of the browser, or of node:worker_threads */
+export interface HelperWorker {
+  postMessage(message: any, ...rest: any[]): void;
+  terminate(): any;
+}
+
+export interface ParallelOptions {
+  /** a table of callsigns to use instead of a new one */
+  calls?: Callsigns;
+  /** number of helpers; 0 does everything in the calling thread; default: one for each processor core, at most 4 */
+  workers?: number;
+  /** starts a helper: a worker that calls startHelper(). Only needed if the program is bundled, or its rules for workers are strict */
+  createWorker?: () => HelperWorker;
+}
+
+/** A Decoder that shares the work with helpers in workers. It finds the same messages. Keep it from slot to slot. */
+export class ParallelDecoder {
+  constructor(options?: ParallelOptions);
+  readonly calls: Callsigns;
+  readonly sync: SyncCurve | null;
+  /** helpers in use: 0 before the first recording, after close(), and where workers are not possible */
+  readonly workers: number;
+  /** Decodes one recording of 15 s that starts on the slot boundary. Several can be given at once; they are decoded one after the other */
+  decode(samples: Samples, options?: DecodeOptions): Promise<Message[]>;
+  /** ends the helpers; the next recording starts them again */
+  close(): void;
+}
+
+/** Makes a worker a helper of a ParallelDecoder. port: self in a browser, parentPort in Node.js */
+export function startHelper(port: any): void;
+
 /** decodes one recording with a new Decoder */
 export function decode(samples: Samples, options?: DecodeOptions): Message[];
 

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {Callsigns, decode, encode, MessageError, messageTones} from '../src/index.js';
+import {pack, rareKind, unpack} from '../src/message.js';
 
 const MESSAGES = `CQ K1ABC FN42|K1ABC W9XYZ EN37|W9XYZ K1ABC -11|K1ABC W9XYZ R-09|W9XYZ K1ABC RRR|K1ABC W9XYZ 73|K1ABC W9XYZ RR73
 K1ABC W9XYZ|K1ABC W9XYZ -35|K1ABC W9XYZ +49|CQ DX K1ABC FN42|CQ 145 K1ABC FN42|CQ TEST K1ABC/R FN42|W9XYZ K1ABC/R R FN42
@@ -42,4 +43,17 @@ test('the callsign table survives saving', () => {
   assert.equal(copy.toString(), calls.toString());
   assert.equal(copy.load('nonsense\n22 5\n22 5 K1ABC\r\n10 99999 X1X\n'), 1);
   assert.equal(copy.find(5, 22), '<K1ABC>');
+});
+
+test('kinds of message that are rare on the air, but not among random bits', () => {
+  const rare = message => rareKind(pack(message, new Callsigns()));
+  for (const message of ['TH0UGZ KL0KTJ/R KC39', 'K1ABC/R W9XYZ -05', 'G4ABC/P PA9XYZ/P IO91', 'K1ABC W9XYZ R EN37', 'K1ABC W9XYZ 579 WI', 'K1ABC W9XYZ 6A WI',
+    '<PA3XYZ> <G4ABC/P> R 590003 IO91NP', 'CQ 98E6TVYNCR5']) assert.equal(rare(message), true, message);
+  for (const message of ['CQ LY1H KO24', 'CQ LY1H/P KO24', 'K1ABC W9XYZ R-05', 'K1ABC W9XYZ RR73', 'K1ABC RR73; W9XYZ <KH1/KH7Z> -08', 'CQ OE100OEVSV', 'CQ PJ4/K1ABC',
+    'TNX 73 HNY']) assert.equal(rare(message), false, message);
+  // some programs put the blanks behind a callsign: EK/RX3DPK with two of them
+  const chars = ' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ/', number = [...'EK/RX3DPK  '].reduce((n, c) => 38n*n + BigInt(chars.indexOf(c)), 0n), bits = pack('CQ PJ4/K1ABC', new Callsigns());
+  for (let i = 0; i < 58; i++) bits[12 + i] = Number(number >> BigInt(57 - i) & 1n);
+  assert.equal(unpack(bits, new Callsigns()), 'CQ EK/RX3DPK');
+  assert.equal(rareKind(bits), false);
 });

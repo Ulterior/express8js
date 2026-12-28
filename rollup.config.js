@@ -13,8 +13,8 @@ const ABOUT = `/*! express8js ${version}, FT8 decoder and encoder. Copyright (C)
 const script = {                           // for <script> tags
   format: 'iife', name: 'library',
   // createExpress8js is the function that makes the library: its source text is enough to start
-  // the library in a worker, without a second file.
-  banner: `${ABOUT}\nvar createExpress8js = () => {`,
+  // the library in a worker, without a second file. express8jsCode is the same inside, for src/worker-browser.js.
+  banner: `${ABOUT}\nvar createExpress8js = function express8jsCode() {`,
   footer: 'return library; };\nvar express8js = createExpress8js();'
 };
 const FILES = [                            // the file it starts from, the file it makes, and the form

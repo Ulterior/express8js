@@ -20,9 +20,14 @@ after(() => rmSync(folder, {recursive: true}));
 
 const plain = value => JSON.parse(JSON.stringify(value));
 const expected = plain(library.decode(library.readWav(wav).samples));
-function check(built, original) {
+/** node: the library can start helpers here */
+async function check(built, original, node) {
   assert.deepEqual(Object.keys(built).filter(name => name !== 'default').sort(), Object.keys(original).sort());
   assert.deepEqual(plain(built.decode(built.readWav(wav).samples)), expected);
+  const decoder = new built.ParallelDecoder({workers: 2});
+  assert.deepEqual(plain(await decoder.decode(built.readWav(wav).samples)), expected);
+  assert.equal(decoder.workers, node ? 2 : 0);         // the helpers import the copy of the file
+  decoder.close();
 }
 /** a copy in an empty folder, to see that the file needs no other */
 function alone(name) {
@@ -43,21 +48,25 @@ test('the file of the pages is up to date', {skip}, () => {
   assert.ok(readFileSync(at('../browser/express8js.js')).equals(readFileSync(join(dist, 'express8js.js'))), 'run "npm run build"');
 });
 
-test('files for <script> tags', {skip}, () => {
-  for (const name of ['express8js.js', 'express8js.min.js']) check(runScript(join(dist, name)), browser);
+test('files for <script> tags', {skip}, async () => {
+  for (const name of ['express8js.js', 'express8js.min.js']) await check(runScript(join(dist, name)), browser);
 });
 
 test('modules', {skip}, async () => {
-  for (const name of ['express8js.mjs', 'express8js.min.mjs']) check(await import(pathToFileURL(alone(name))), library);
-  for (const name of ['express8js.browser.mjs', 'express8js.browser.min.mjs']) check(await import(pathToFileURL(alone(name))), browser);
-  for (const name of ['express8js.cjs', 'express8js.min.cjs']) check(createRequire(import.meta.url)(alone(name)), library);
+  for (const name of ['express8js.mjs', 'express8js.min.mjs']) await check(await import(pathToFileURL(alone(name))), library, true);
+  for (const name of ['express8js.browser.mjs', 'express8js.browser.min.mjs']) await check(await import(pathToFileURL(alone(name))), browser);
+  for (const name of ['express8js.cjs', 'express8js.min.cjs']) await check(createRequire(import.meta.url)(alone(name)), library, true);
 });
 
 test('programs', {skip}, () => {
   const run = (path, args) => spawnSync(process.execPath, [path, ...args], {encoding: 'utf8'});
   const output = run(at('../bin/decode.js'), [recording, '2']).stdout;
   for (const end of ['.mjs', '.min.mjs']) {
-    assert.equal(run(alone(`express8js-decode${end}`), [recording, '2']).stdout, output);
+    const program = alone(`express8js-decode${end}`);
+    assert.equal(run(program, [recording, '2']).stdout, output);
+    for (const args of [['--threads', '1'], ['--threads', '3'], ['2', '--extra-deep']]) {
+      assert.equal(run(program, [recording, ...args]).stdout, run(at('../bin/decode.js'), [recording, ...args]).stdout);
+    }
     const made = join(folder, `made${end}.wav`);
     assert.equal(run(alone(`express8js-encode${end}`), ['ft8', '-r', '12000', made, 'CQ LY1H KO24']).status, 0);
     assert.match(run(at('../bin/decode.js'), [made]).stdout, /CQ LY1H KO24/);
