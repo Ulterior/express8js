@@ -83,7 +83,9 @@ export const PULSE_FLAT = 1e-9;            // a pulse counts as over when its ph
 export const TRIALS = 3;                   // start times compared by the refinement
 export const TRIAL_STEP = 90;              // samples between them
 export const TRIAL_FFT = 45000;            // half the real FFT that measures the rest ...
-export const TRIAL_FFT_FIX = 90000;        //   ... and with the corrected refinement
+// with the corrected refinement a filter cuts the band of the signal out, whose output is needed only ...
+export const ZOOM = 15;                    //   ... at every 15th sample. It is a sum of as many samples, ...
+export const ZOOM_ORDER = 3;               //   ... this many times over
 
 // ==== 3  decoder settings ====================================================
 
@@ -201,6 +203,7 @@ export const TRACK_SNR_MIN = 0.5;          // signal to noise in a tone is taken
 export const TRACK_SNR_MAX = 40;           //   ... and at most this
 export const TRACK_LOG_MIN = -80;          // logarithm of the least likelihood of a symbol: one that is hit by something else
                                            // must not rule out the right tones
+export const TRACK_EXP_SAFE = 300;         // e^x with x up to twice this, and e^-x, neither overflow nor vanish
 export const TRACK_PULSE = 2.2;            // a symbol with this many times the usual noise was hit by a pulse
 export const TRACK_WEAK_TONES = 6.4;       // mean noise of the tones but the strongest, in units of one tone
 export const TRACK_TONE_NOISE_MIN = 0.8;   // least noise of one tone, relative to the mean
@@ -642,8 +645,7 @@ export const BATCHES_AHEAD = 2;            // parts a helper has at a time
 export const SYNC_PAD = 56;                // empty places before the spectra of a bin in the sync search: a signal can start earlier ...
 export const SYNC_PAD_END = 20;            //   ... or run past the end
 export const CODE_WORD_BITS = 32;          // a codeword is a row of 32-bit words
-export const CODE_WORD_SHIFT = 5;          // bit i is in word i >> CODE_WORD_SHIFT ...
-export const CODE_WORD_MASK = 31;          //   ... at i & CODE_WORD_MASK
+export const CODE_WORD_MASK = 31;          // bit i is at i & CODE_WORD_MASK in its word
 // counting the set bits of a word: alternate bits, pairs, nibbles and bytes
 export const BITS_ALTERNATE = 0x55555555;
 export const BITS_PAIRS = 0x33333333;

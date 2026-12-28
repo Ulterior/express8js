@@ -34,18 +34,51 @@ function tanh(x) {
 
 /** 2 atanh(x), in straight pieces as in WSJT-X */
 function twiceAtanh(x) {
-  const z = x < 0 ? -x : x;
+  const z = Math.abs(x);
+  if (z <= ATANH_LIMIT_1) return x*(2/ATANH_SLOPE_1);     // no branch for the sign, which nobody can predict
   let y;
-  if (z <= ATANH_LIMIT_1) y = z*(2/ATANH_SLOPE_1);
-  else if (z <= ATANH_LIMIT_2) y = (z - ATANH_OFFSET_2)*(2/ATANH_SLOPE_2);
+  if (z <= ATANH_LIMIT_2) y = (z - ATANH_OFFSET_2)*(2/ATANH_SLOPE_2);
   else if (z <= ATANH_LIMIT_3) y = (z - ATANH_OFFSET_3)*(2/ATANH_SLOPE_3);
   else if (z <= ATANH_LIMIT_4) y = (z - ATANH_OFFSET_4)*(2/ATANH_SLOPE_4);
   else y = 2*ATANH_MAX;
   return x < 0 ? -y : y;
 }
 
-const toCheck = new Float64Array(LDPC_M*CHECK_BITS), toBit = new Float64Array(LDPC_M*CHECK_BITS);
-const z = new Float64Array(LDPC_N), total = new Float64Array(LDPC_N), right = new Float64Array(CHECK_BITS + 1);
+const EDGES = LDPC_M*CHECK_BITS;
+const toCheck = new Float64Array(EDGES), others = new Float64Array(EDGES), toBit = new Float64Array(EDGES);
+const z = new Float64Array(LDPC_N), total = new Float64Array(LDPC_N);
+// the checks with 6 bits have an edge that is not used: its place in the tables
+const unused = Uint16Array.from(CHECKS.flatMap((bits, m) => bits.length < CHECK_BITS ? [CHECK_BITS*m + CHECK_BITS - 1] : []));
+
+/** What each check tells its bits: from the product over the others. */
+function passOn() {
+  for (let e = 0; e < EDGES; e++) toCheck[e] = tanh(-0.5*(z[bitOf[e]] - toBit[e]));
+  for (let i = 0; i < unused.length; i++) toCheck[unused[i]] = 1;
+  for (let e = 0; e < EDGES; e += CHECK_BITS) {
+    const a = toCheck[e], b = toCheck[e + 1], c = toCheck[e + 2], d = toCheck[e + 3], f = toCheck[e + 4], g = toCheck[e + 5], h = toCheck[e + 6];
+    const ab = -a*b, abc = ab*c, abcd = abc*d, gh = g*h, fgh = f*gh, dfgh = d*fgh, cdfgh = c*dfgh;
+    others[e] = -b*cdfgh; others[e + 1] = -a*cdfgh; others[e + 2] = ab*dfgh; others[e + 3] = abc*fgh;
+    others[e + 4] = abcd*gh; others[e + 5] = abcd*f*h; others[e + 6] = abcd*f*g;
+  }
+  for (let e = 0; e < EDGES; e++) toBit[e] = twiceAtanh(others[e]);
+}
+
+/** The number of checks that fail, which are those with an odd number of positive values. The sign of their product tells that, unless
+ * one is 0. */
+function countFailed() {
+  let failed = 0;
+  for (let m = 0, e = 0; m < LDPC_M; m++, e += CHECK_BITS) {
+    const n = size[m], product = z[bitOf[e]]*z[bitOf[e + 1]]*z[bitOf[e + 2]]*(z[bitOf[e + 3]]*z[bitOf[e + 4]]*z[bitOf[e + 5]])
+      *(n === CHECK_BITS ? z[bitOf[e + 6]] : -1);
+    if (product > 0) failed++;
+    else if (product === 0) {
+      let parity = 0;
+      for (let t = e; t < e + n; t++) if (z[bitOf[t]] > 0) parity ^= 1;
+      failed += parity;
+    }
+  }
+  return failed;
+}
 
 /** Returns true if it finds a valid codeword, which it writes to word. known[i] = 1: bit i
  * is known. saved: gets the running sums after each of the first rounds; learnt, if not null, the
@@ -56,18 +89,15 @@ export function beliefPropagation(llr, known, saved, word, learnt) {
   total.fill(0);
   for (let round = 0; ; round++) {
     for (let i = 0, e = 0; i < LDPC_N; i++, e += BIT_CHECKS) {
-      z[i] = known && known[i] ? llr[i] : llr[i] + toBit[edgesOf[e]] + toBit[edgesOf[e + 1]] + toBit[edgesOf[e + 2]];
-      total[i] += z[i];
+      const v = llr[i] + toBit[edgesOf[e]] + toBit[edgesOf[e + 1]] + toBit[edgesOf[e + 2]];
+      z[i] = v;
+      total[i] += v;
     }
+    if (known) for (let i = 0; i < LDPC_N; i++) if (known[i]) { total[i] += llr[i] - z[i]; z[i] = llr[i]; }
     if (round > 0 && round <= saved.length) saved[round - 1].set(total);
     if (learnt && round === BP_LEARNT) learnt.set(z);
 
-    let failed = 0;
-    for (let m = 0, e = 0; m < LDPC_M; m++, e += CHECK_BITS) {
-      let parity = 0;
-      for (let t = e, end = e + size[m]; t < end; t++) if (z[bitOf[t]] > 0) parity ^= 1;
-      failed += parity;
-    }
+    const failed = countFailed();
     if (failed === 0) {
       let crc = 0;
       for (let i = 0; i < LDPC_N; i++) word[i] = z[i] > 0 ? 1 : 0;
@@ -81,16 +111,6 @@ export function beliefPropagation(llr, known, saved, word, learnt) {
     before = failed;
     if (round === BP_MAX_ITER) return false;
 
-    // to each bit: the product over the other bits of the check
-    for (let m = 0, e = 0; m < LDPC_M; m++, e += CHECK_BITS) {
-      const n = size[m];
-      for (let t = 0; t < n; t++) toCheck[e + t] = tanh(-0.5*(z[bitOf[e + t]] - toBit[e + t]));
-      right[n - 1] = 1;
-      for (let t = n - 2; t >= 0; t--) right[t] = right[t + 1]*toCheck[e + t + 1];
-      for (let t = 0, left = 1; t < n; t++) {
-        toBit[e + t] = twiceAtanh(-left*right[t]);
-        left *= toCheck[e + t];
-      }
-    }
+    passOn();
   }
 }

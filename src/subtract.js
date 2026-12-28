@@ -13,10 +13,13 @@
 //
 // The last stage of extraDeep uses a longer window. It follows a changing amplitude less well, but leaves alone what a second
 // station only a few Hz away adds to it.
-import {BAND_ABOVE, BAND_BELOW, BAUD, ERF_FRACTIONS, ERF_PRECISION, ERF_SERIES_END, FILTER_LEN, FILTER_LEN_LONG, GFSK_BT, PHASE_BLOCK, PULSE_FLAT, RAMP_FRACTION, SAMPLE_RATE,
-  SIGNAL_SAMPLES, SLOT_SAMPLES, SUB_BLOCK, SUB_BLOCKS, SYMBOLS, SYMBOL_SAMPLES, TONES, TRIALS, TRIAL_FFT, TRIAL_FFT_FIX,
-  TRIAL_STEP, TWO_PI} from './constants.js';
+import * as C from './constants.js';
 import {FFT} from './fft.js';
+
+// Constants of this file are faster than imported ones, which V8 reads from memory each time.
+const {BAND_ABOVE, BAND_BELOW, BAUD, ERF_FRACTIONS, ERF_PRECISION, ERF_SERIES_END, FILTER_LEN, FILTER_LEN_LONG, GFSK_BT, PHASE_BLOCK, PULSE_FLAT,
+  RAMP_FRACTION, SAMPLE_RATE, SIGNAL_SAMPLES, SLOT_SAMPLES, SUB_BLOCK, SUB_BLOCKS, SYMBOLS, SYMBOL_SAMPLES, TONES, TRIALS, TRIAL_FFT,
+  TRIAL_STEP, TWO_PI, ZOOM, ZOOM_ORDER} = C;
 
 /** error function */
 export function erf(x) {
@@ -114,13 +117,12 @@ function makePhasor(tones, freq) {
 
 // ---- the filter --------------------------------------------------------------------------
 
-const lineAt = Float64Array.from({length: SUB_BLOCK}, (_, i) => i/SUB_BLOCK);
-
-/** A filter with a window of length + 1 samples: a turn over the window within a block and at each block, the sum of the
- * window, and the gain at the q-th block edge from the start and the end, where part of the window hangs over it. */
+/** A filter with a window of length + 1 samples: a turn over the window for the first half of a block, seen from its
+ * middle, for the middle of each block and for its edge, the sum of the window, and the gain at the q-th block edge from the start and the end, where part of the window hangs over it. */
 function makeFilter(length) {
   const blocks = length/SUB_BLOCK, sum = length/2;
-  const table = (size, f) => Float64Array.from({length: size}, (_, i) => f(TWO_PI*i/(size === SUB_BLOCK ? length : blocks)));
+  const table = (size, f, angle) => Float64Array.from({length: size}, (_, i) => f(TWO_PI*angle(i)/length));
+  const inBlock = i => i - SUB_BLOCK/2 + 0.5, atEdge = b => b*SUB_BLOCK, atMiddle = b => b*SUB_BLOCK + SUB_BLOCK/2 - 0.5;
   const endGain = last => {
     const gains = new Float64Array(blocks/2 + 1);
     let over = 0, j = length/2;
@@ -130,8 +132,9 @@ function makeFilter(length) {
     }
     return gains;
   };
-  return {blocks, sum, blockC: table(SUB_BLOCK, Math.cos), blockS: table(SUB_BLOCK, Math.sin), turnC: table(blocks, Math.cos),
-    turnS: table(blocks, Math.sin), startGain: endGain(0), stopGain: endGain(1)};
+  return {blocks, sum, blockC: table(SUB_BLOCK/2, Math.cos, inBlock), blockS: table(SUB_BLOCK/2, Math.sin, inBlock),
+    middleC: table(blocks, Math.cos, atMiddle), middleS: table(blocks, Math.sin, atMiddle),
+    turnC: table(blocks, Math.cos, atEdge), turnS: table(blocks, Math.sin, atEdge), startGain: endGain(0), stopGain: endGain(1)};
 }
 const normalFilter = makeFilter(FILTER_LEN), longFilter = makeFilter(FILTER_LEN_LONG);
 
@@ -140,15 +143,17 @@ const totals = new Float64Array(SUMS*(SUB_BLOCKS + 1));
 const ampR = new Float64Array(SUB_BLOCKS + 1), ampI = new Float64Array(SUB_BLOCKS + 1);
 
 /** the amplitude of the signal at the block edges, if it starts at audio[at] */
-function amplitude(audio, at, {blocks, sum, blockC, blockS, turnC, turnS, startGain, stopGain}) {
+function amplitude(audio, at, {blocks, sum, blockC, blockS, middleC, middleS, turnC, turnS, startGain, stopGain}) {
   const half = blocks/2;
-  for (let b = 0, o = 0; b < SUB_BLOCKS; b++, o += SUMS) {
+  for (let b = 0, o = 0, n = 0; b < SUB_BLOCKS; b++, o += SUMS) {
     let yr = 0, yi = 0, cr = 0, ci = 0, sr = 0, si = 0;
-    for (let t = 0, i = b*SUB_BLOCK; t < SUB_BLOCK; t++, i++) {
-      const x = audio[at + i], r = x*phasorR[i], q = -x*phasorI[i], c = blockC[t], s = blockS[t];
-      yr += r; yi += q; cr += r*c; ci += q*c; sr += r*s; si += q*s;
+    for (let t = 0, i = b*SUB_BLOCK, j = i + SUB_BLOCK - 1; t < SUB_BLOCK/2; t++, i++, j--) {
+      const x = audio[at + i], z = audio[at + j], r = x*phasorR[i], q = x*phasorI[i], u = z*phasorR[j], v = z*phasorI[j];
+      const c = blockC[t], s = blockS[t], pr = r + u, pi = q + v;           // the same cosine, opposite sines
+      yr += pr; yi -= pi; cr += pr*c; ci -= pi*c; sr += (r - u)*s; si += (v - q)*s;
     }
-    const c = turnC[b % blocks], s = turnS[b % blocks];
+    const c = middleC[n], s = middleS[n];
+    if (++n === blocks) n = 0;
     totals[o + 6] = totals[o] + yr; totals[o + 7] = totals[o + 1] + yi;
     totals[o + 8] = totals[o + 2] + c*cr - s*sr; totals[o + 9] = totals[o + 3] + c*ci - s*si;
     totals[o + 10] = totals[o + 4] + c*sr + s*cr; totals[o + 11] = totals[o + 5] + c*si + s*ci;
@@ -169,17 +174,71 @@ function removeFrom(audio, at, out, to, first, last) {
   for (let b = 0; b < SUB_BLOCKS; b++) {
     const r0 = ampR[b], q0 = ampI[b], dr = ampR[b + 1] - r0, dq = ampI[b + 1] - q0, start = b*SUB_BLOCK;
     const from = Math.max(start, first - at), end = Math.min(start + SUB_BLOCK, last - at);
+    const stepR = 2*dr/SUB_BLOCK, stepI = 2*dq/SUB_BLOCK;
+    let r = 2*r0 + stepR*(from - start), q = 2*q0 + stepI*(from - start);
     for (let i = from; i < end; i++) {
-      const f = lineAt[i - start];
-      out[to + i] = audio[at + i] - 2*((r0 + dr*f)*phasorR[i] - (q0 + dq*f)*phasorI[i]);
+      out[to + i] = audio[at + i] - (r*phasorR[i] - q*phasorI[i]);
+      r += stepR;
+      q += stepI;
     }
   }
 }
 
 // ---- the start time ------------------------------------------------------------------------
 
-const trialFft = {};
+let trialFft = null;
 const rest = new Float32Array(SLOT_SAMPLES + 2);
+
+// The band of a signal, about 1000 of the 90000 bins, is cut out by a filter whose output is needed only at every 15th sample, and that is
+// transformed. The filter is a sum of 15 samples, 3 times over. It is 0 in the middle of each band that lands on the wanted one, and in all of
+// them below 1e-4; what it does to the wanted one is known and undone.
+const ZOOM_TAPS = ZOOM_ORDER*(ZOOM - 1) + 1, ZOOM_LEN = SLOT_SAMPLES/ZOOM, ZOOM_BLOCKS = SIGNAL_SAMPLES/ZOOM;
+const zoomShape = new Float64Array(ZOOM_TAPS);
+zoomShape[0] = 1;
+for (let n = 0; n < ZOOM_ORDER; n++) {
+  for (let i = ZOOM_TAPS - 1; i >= 0; i--) for (let k = 1; k < ZOOM && k <= i; k++) zoomShape[i] += zoomShape[i - k];
+}
+const zoomR = new Float64Array(ZOOM_ORDER*ZOOM), zoomI = new Float64Array(ZOOM_ORDER*ZOOM);
+// what undoes the filter at a distance from the middle of the band
+const zoomGain = Float64Array.from({length: Math.ceil((BAND_BELOW + BAND_ABOVE)*BAUD*SLOT_SAMPLES/SAMPLE_RATE/2) + 2}, (_, k) => {
+  const a = Math.PI*k/SLOT_SAMPLES;
+  return k ? (Math.sin(a)/Math.sin(ZOOM*a))**(2*ZOOM_ORDER) : ZOOM**(-2*ZOOM_ORDER);
+});
+let zoomFft = null;
+
+/** the power of rest between two bins */
+function bandPower(low, high) {
+  const middle = Math.round((low + high)/2), fft = zoomFft ??= new FFT(ZOOM_LEN), xr = fft.inR, xi = fft.inI;
+  for (let i = 0; i < ZOOM_TAPS; i++) {
+    const a = TWO_PI*(middle*i % SLOT_SAMPLES)/SLOT_SAMPLES;
+    zoomR[i] = zoomShape[i]*Math.cos(a);
+    zoomI[i] = zoomShape[i]*Math.sin(a);
+  }
+  // each block of 15 samples goes into 3 sums
+  let ar = 0, ai = 0, br = 0, bi = 0;
+  for (let b = 0, i = 0; b < ZOOM_BLOCKS; b++) {
+    let pr = 0, pi = 0, qr = 0, qi = 0, rr = 0, ri = 0;
+    for (let k = ZOOM - 1; k >= 0; k--, i++) {
+      const x = rest[i];
+      pr += x*zoomR[k]; pi += x*zoomI[k];
+      qr += x*zoomR[k + ZOOM]; qi += x*zoomI[k + ZOOM];
+      rr += x*zoomR[k + 2*ZOOM]; ri += x*zoomI[k + 2*ZOOM];
+    }
+    xr[b] = ar + pr; xi[b] = ai + pi;
+    ar = br + qr; ai = bi + qi;
+    br = rr; bi = ri;
+  }
+  xr[ZOOM_BLOCKS] = ar; xi[ZOOM_BLOCKS] = ai;
+  xr[ZOOM_BLOCKS + 1] = br; xi[ZOOM_BLOCKS + 1] = bi;
+  fft.run(ZOOM_BLOCKS + 2);
+  const zr = fft.outR, zi = fft.outI;
+  let sum = 0;
+  for (let k = low; k <= high; k++) {
+    const at = k % ZOOM_LEN;
+    sum += (zr[at]*zr[at] + zi[at]*zi[at])*zoomGain[k < middle ? middle - k : k - middle];
+  }
+  return sum;
+}
 
 /** Power that is left in the band of the signal if it is removed at audio[at].
  *
@@ -187,16 +246,18 @@ const rest = new Float32Array(SLOT_SAMPLES + 2);
  * original express8 measured: an FFT over the first 7.5 s only, read at twice the frequency
  * of the signal, and raw samples past the end of the FFT. */
 function powerLeft(audio, at, first, last, freq, fix) {
-  const half = fix ? TRIAL_FFT_FIX : TRIAL_FFT, fft = trialFft[half] ??= new FFT(half);
   amplitude(audio, at, normalFilter);
   // silence where the signal is outside the recording; after the signal it always is
   rest.fill(0, 0, Math.min(Math.max(first - at, 0), SIGNAL_SAMPLES));
   rest.fill(0, Math.min(Math.max(last - at, 0), SIGNAL_SAMPLES), SIGNAL_SAMPLES);
   removeFrom(audio, at, rest, 0, first, last);
+  const df = Math.fround(SAMPLE_RATE/SLOT_SAMPLES);
+  const low = Math.floor((freq - BAND_BELOW*BAUD)/df), high = Math.floor((freq + BAND_ABOVE*BAUD)/df);
+  if (fix) return bandPower(low, high);
+  const half = TRIAL_FFT, fft = trialFft ??= new FFT(half);
   for (let i = 0; i < half; i++) { fft.inR[i] = rest[2*i]; fft.inI[i] = rest[2*i + 1]; }
   fft.run();
-  const zr = fft.outR, zi = fft.outI, df = Math.fround(SAMPLE_RATE/SLOT_SAMPLES);
-  const low = Math.floor((freq - BAND_BELOW*BAUD)/df), high = Math.floor((freq + BAND_ABOVE*BAUD)/df);
+  const zr = fft.outR, zi = fft.outI;
   let sum = 0;
   for (let i = low; i <= high; i++) {
     let re, im;

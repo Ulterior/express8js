@@ -17,6 +17,10 @@ There are fewer
 or `CQ 98E6TVYNCR5`, and a message appears only once if its hashed callsign becomes known within the slot. Depth 3 with `--extra-deep` no longer
 misses the few messages that only depth 3 found; it takes 12% longer for that.
 
+**1.4.1 is faster and finds the same messages:** depth 2 takes about 16% less time than in 1.4.0, depth 3 20%, and
+`--extra-deep` 30%, on one thread. With 4 workers it is 9%, 17% and 25 to 29%. The error correction, the channel tracker
+and the subtraction of signals have faster code.
+
 **New in 1.3: [`--extra-deep`](#--extra-deep) finds more, again without losing anything.** It copes better with other stations in the
 way, and finds stations almost on top of a stronger one. A `*` marks what only it finds. `--cty.dat` adds the
 [country of the caller](#country-of-the-caller), and `--json` prints the messages as [JSON](#json). The two [pages](#browser) use that
@@ -65,7 +69,7 @@ That found 10 to 16 more messages in the 54 test recordings and lost none.
 | Project | Depth 1 ST | Depth 2 ST | Depth 3 ST | Depth 1 MT4 | Depth 2 MT4 | Depth 3 MT4 |
 |---|---|---|---|---|---|---|
 | [express8c](https://github.com/Ulterior/express8c) (C) | 15 ms | 36 ms | 87 ms | 9 ms | 22 ms | 52 ms |
-| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 123 ms | 285 ms | 629 ms | 97 ms | 236 ms | 485 ms |
+| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 114 ms | 240 ms | 504 ms | 94 ms | 214 ms | 402 ms |
 | [express8net](https://github.com/Ulterior/express8net) (C#, .NET 10) | 45 ms | 96 ms | 202 ms | 25 ms | 54 ms | 114 ms |
 | [express8java](https://github.com/Ulterior/express8java) (Java 21) | 73 ms | 148 ms | 297 ms | 39 ms | 81 ms | 169 ms |
 | [express8rust](https://github.com/Ulterior/express8rust) (Rust) | 19 ms | 45 ms | 102 ms | 11 ms | 27 ms | 58 ms |
@@ -82,7 +86,7 @@ versions 1.4.4 and 1.4.0, find 502:
 | Project | Depth 2 ST | Depth 3 ST | Depth 2 MT4 | Depth 3 MT4 |
 |---|---|---|---|---|
 | [express8c](https://github.com/Ulterior/express8c) (C) | 144 ms | 259 ms | 87 ms | 148 ms |
-| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 1203 ms | 2217 ms | 839 ms | 1419 ms |
+| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 841 ms | 1505 ms | 625 ms | 1002 ms |
 | [express8net](https://github.com/Ulterior/express8net) (C#, .NET 10) | 313 ms | 458 ms | 176 ms | 253 ms |
 | [express8java](https://github.com/Ulterior/express8java) (Java 21) | 577 ms | 914 ms | 319 ms | 476 ms |
 | [express8rust](https://github.com/Ulterior/express8rust) (Rust) | 174 ms | 283 ms | 102 ms | 160 ms |
@@ -462,18 +466,18 @@ The list is [cty.dat](https://www.country-files.com), next to the program. For a
 
 | Depth | How it works | Decodes in the 54 test recordings | Time per recording |
 |---|---|---|---|
-| 1 | One stage, basic error correction | 353 | 126 ms |
-| 2 | Three stages, stronger error correction, a second try for signals that do not decode | 430 | 302 ms |
-| 3 | All of depth 2, then weaker candidates and harder error correction on what is left | 447 | 669 ms |
-| 2 `--extra-deep` | All of depth 2, then follows the phase of the signals that are left, see [below](#--extra-deep) | 490 | 1200 ms |
-| 3 `--extra-deep` | The same, and tries harder | 501 | 1970 ms |
+| 1 | One stage, basic error correction | 353 | 114 ms |
+| 2 | Three stages, stronger error correction, a second try for signals that do not decode | 430 | 240 ms |
+| 3 | All of depth 2, then weaker candidates and harder error correction on what is left | 447 | 504 ms |
+| 2 `--extra-deep` | All of depth 2, then follows the phase of the signals that are left, see [below](#--extra-deep) | 490 | 841 ms |
+| 3 `--extra-deep` | The same, and tries harder | 502 | 1505 ms |
 
 The times are for a decoder that stays in memory, on the server described at the top.
 
 ### `--extra-deep`
 
 Decodes signals that are 0.8 to 1.4 dB weaker than depth 2 does, and many more next to strong ones, but takes
-about 4 times as long. It works in these steps:
+about 3.5 times as long. It works in these steps:
 
 1. It runs the normal decoder at depth 2 and keeps every message, so nothing it finds can get lost.
 2. It takes these signals out of the recording with refined timing, and looks at what is left in another way. The normal
@@ -601,7 +605,7 @@ node bin/decode.js one.wav
 
 The table at the top compares the versions. The program takes about 0.3 s more, for starting Node.js
 and for the first run of the code, which is always slower. A decoder that stays in memory uses about
-170 MB. If you need more speed, [express8c](https://github.com/Ulterior/express8c) is about 8 times
+170 MB. If you need more speed, [express8c](https://github.com/Ulterior/express8c) is 6 to 8 times
 faster on one thread.
 
 ## Tests

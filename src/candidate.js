@@ -10,7 +10,7 @@ import {Callsigns} from './callsigns.js';
 import {ALL_MODELS, FIRST_ONLY, prepare, quickTest, track} from './track.js';
 
 const {COSTAS, COSTAS_ARRAYS, COSTAS_LEN, COSTAS_STEP, DATA_SYMBOLS, DOWN_FFT, DOWN_SAMPLES, DOWN_SYMBOL, LDPC_N, SYMBOLS,
-  SYMBOL_BITS, TAPER_BINS, TONES, TWO_PI} = C;
+  SYMBOL_BITS, TAPER_BINS, TONES, TWO_PI, FREQ_OFFSETS, GRAY_MAP} = C;
 
 export const FAILED_SYNC = 1, FAILED = 2;
 const TOO_WEAK = 0;
@@ -21,7 +21,7 @@ export function tonesOf(bits) {
   for (let a = 0; a < COSTAS_ARRAYS; a++) tones.set(COSTAS, a*COSTAS_STEP);
   for (let k = 0; k < DATA_SYMBOLS; k++) {
     const i = SYMBOL_BITS*k;
-    tones[dataSymbol(k)] = C.GRAY_MAP[4*word[i] + 2*word[i + 1] + word[i + 2]];
+    tones[dataSymbol(k)] = GRAY_MAP[4*word[i] + 2*word[i + 1] + word[i + 2]];
   }
   return tones;
 }
@@ -97,7 +97,7 @@ function bestStart(from, to, least) {
   return start;
 }
 
-const SIDES = (C.FREQ_OFFSETS - 1)/2;      // offsets on each side of 0
+const SIDES = (FREQ_OFFSETS - 1)/2;      // offsets on each side of 0
 const offsetR = new Float64Array((SIDES + 1)*DOWN_SYMBOL), offsetI = new Float64Array((SIDES + 1)*DOWN_SYMBOL);
 for (let f = 0; f <= SIDES; f++) {
   for (let k = 0; k < DOWN_SYMBOL; k++) {
@@ -110,7 +110,7 @@ const shiftedR = new Float64Array(DOWN_SYMBOL), shiftedI = new Float64Array(DOWN
 /** The frequency offset, in steps, with the most power in the sync tones. Offsets f and -f
  * share their sums with cos and sin. */
 function bestOffset(start) {
-  const power = new Float64Array(C.FREQ_OFFSETS);
+  const power = new Float64Array(FREQ_OFFSETS);
   for (let a = 0; a < COSTAS_ARRAYS; a++) {
     for (let n = 0; n < COSTAS_LEN; n++) {
       const at = start + (n + a*COSTAS_STEP)*DOWN_SYMBOL, row = COSTAS[n]*DOWN_SYMBOL;
@@ -132,7 +132,7 @@ function bestOffset(start) {
     }
   }
   let best = 0, offset = 0;
-  for (let f = 0; f < C.FREQ_OFFSETS; f++) if (power[f] > best) { best = power[f]; offset = f - SIDES; }
+  for (let f = 0; f < FREQ_OFFSETS; f++) if (power[f] > best) { best = power[f]; offset = f - SIDES; }
   return offset;
 }
 
@@ -181,7 +181,7 @@ function demodulateSymbol(start, k) {
   if (inside(at)) symbolTones(PAD + at);
   else { outR.fill(0); outI.fill(0); }
   for (let t = 0; t < TONES; t++) {
-    const gray = C.GRAY_MAP[t];
+    const gray = GRAY_MAP[t];
     tonePower[o + t] = outR[t]*outR[t] + outI[t]*outI[t];
     ampR[o + t] = outR[gray];
     ampI[o + t] = outI[gray];

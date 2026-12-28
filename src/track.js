@@ -15,9 +15,9 @@
 import * as C from './constants.js';
 
 // Constants of this file are faster than imported ones, which V8 reads from memory each time.
-const {COSTAS, COSTAS_ARRAYS, COSTAS_LEN, COSTAS_STEP, DATA_SYMBOLS, LDPC_N, SYMBOLS, SYMBOL_BITS, TONES, TWO_PI,
+const {COSTAS, COSTAS_ARRAYS, COSTAS_LEN, COSTAS_STEP, DATA_SYMBOLS, GRAY_MAP, LDPC_N, SYMBOLS, SYMBOL_BITS, TONES, TWO_PI,
   TRACK_LEVELS: LEVELS, TRACK_PHASES: PHASES, TRACK_PULSE: PULSE, TRACK_SNR_MAX: SNR_MAX, TRACK_SNR_MIN: SNR_MIN,
-  TRACK_LOG_MIN: LOG_MIN, TINY, TINY_PRODUCT} = C;
+  TRACK_LOG_MIN: LOG_MIN, TRACK_EXP_SAFE: EXP_SAFE, TINY, TINY_PRODUCT} = C;
 const HALF = PHASES/2;
 
 /** amplitudes: 1 for a steady signal, then those of fading, equally likely with a Rayleigh distribution of mean square 1 */
@@ -56,7 +56,7 @@ const syncOf = Int8Array.from({length: SYMBOLS}, (_, k) => {
 /** the number of a data symbol among those */
 const dataOf = k => k - COSTAS_LEN*(k > COSTAS_STEP ? 2 : 1);
 /** the bits a tone stands for */
-const bitsOf = Uint8Array.from({length: TONES}, (_, tone) => C.GRAY_MAP.indexOf(tone));
+const bitsOf = Uint8Array.from({length: TONES}, (_, tone) => GRAY_MAP.indexOf(tone));
 
 /** outside the recording */
 const erased = (power, o) => power[o] + power[o + 1] === 0;
@@ -109,10 +109,10 @@ export function quickTest(power) {
   return sum;
 }
 
-// for each symbol, amplitude (that of a steady signal first), tone and phase: the likelihood, divided by the largest one of the
+// for each symbol, tone, amplitude (that of a steady signal first) and phase: the likelihood, divided by the largest one of the
 // symbol, whose logarithm is in top; and its sum over the tones
-const SETS = LEVELS + 1, TONE_ROW = PHASES, LEVEL_ROW = TONES*TONE_ROW, SYMBOL_ROW = SETS*LEVEL_ROW;
-const like = new Float64Array(SYMBOLS*SYMBOL_ROW), sums = new Float64Array(SYMBOLS*SETS*PHASES);
+const SETS = LEVELS + 1, TONE_ROW = SETS*PHASES, SYMBOL_ROW = TONES*TONE_ROW;
+const like = new Float64Array(SYMBOLS*SYMBOL_ROW), sums = new Float64Array(SYMBOLS*TONE_ROW);
 const topSteady = new Float64Array(SYMBOLS), topFading = new Float64Array(SYMBOLS);
 const forward = models.map(({levels}) => new Float64Array(SYMBOLS*levels*PHASES));
 const useful = new Uint8Array(ALL_MODELS);                  // models that are not far less likely than the best
@@ -143,7 +143,7 @@ export function prepare(power, ampR, ampI, tones = null, {uneven = null, hit = f
     if (low > 1) for (let t = 0; t < TONES; t++) noises[t] *= low;
   } else if (uneven) for (let t = 0; t < TONES; t++) noises[t] *= uneven[t];
   const less = new Float64Array(TONES);    // log of the likelihood of noise alone, against the usual noise
-  const root = Math.sqrt(signal);
+  const root = Math.sqrt(signal), roots = new Float64Array(TONES), inverse = new Float64Array(TONES);
   for (let k = 0; k < SYMBOLS; k++) {
     const o = k*TONES, at = k*SYMBOL_ROW;
     if (erased(power, o)) {
@@ -162,54 +162,106 @@ export function prepare(power, ampR, ampI, tones = null, {uneven = null, hit = f
       less[t] = -x - Math.log((1 - C.TRACK_HIT)*Math.exp(-x) + C.TRACK_HIT/C.TRACK_HIT_NOISE);
     }
     let steady = -Infinity, fading = -Infinity;
+    for (let t = 0; t < TONES; t++) { roots[t] = Math.sqrt(power[o + t]); inverse[t] = 1/(noises[t]*more); }
     for (let l = 0; l < SETS; l++) {
       const a = root*amplitudes[l];
       let most = -Infinity;
-      for (let t = 0; t < TONES; t++) most = Math.max(most, (2*a*Math.sqrt(power[o + t]) - a*a)/(noises[t]*more) + less[t]);
-      if (l) fading = Math.max(fading, most); else steady = most;
+      for (let t = 0; t < TONES; t++) {
+        const x = (2*a*roots[t] - a*a)*inverse[t] + less[t];
+        if (x > most) most = x;
+      }
+      if (l === 0) steady = most;
+      else if (most > fading) fading = most;
     }
     topSteady[k] = steady;
     topFading[k] = fading;
     for (let l = 0; l < SETS; l++) {
       const a = root*amplitudes[l], top = l ? fading : steady;
       for (let b = 0; b < TONES; b++) {
-        const t = C.GRAY_MAP[b];
-        fillLikelihood(at + l*LEVEL_ROW + b*TONE_ROW, a, noises[t]*more, ampR[o + b], ampI[o + b], top - less[t]);
+        const t = GRAY_MAP[b];
+        fillLikelihood(at + b*TONE_ROW + l*PHASES, a, inverse[t], ampR[o + b], ampI[o + b], top - less[t]);
       }
     }
   }
 }
-function fillLikelihood(at, a, noise, r, i, top) {
-  const u = 2*a/noise, scale = -a*a/noise - top, x = u*r, y = u*i;
-  for (let q = 0; q < HALF; q++) {
+const LEAST = Math.exp(LOG_MIN);
+function fillLikelihood(at, a, inverse, r, i, top) {
+  const u = 2*a*inverse, scale = -a*a*inverse - top, x = u*r, y = u*i;
+  if (scale > -EXP_SAFE && scale < EXP_SAFE && x*x + y*y < EXP_SAFE*EXP_SAFE) {
+    const middle = Math.exp(scale);
+    for (let q = 0; q < HALF; q++) {
+      const e = Math.exp(x*cos[q] + y*sin[q]), one = middle*e, other = middle/e;
+      like[at + q] = one > LEAST ? one : LEAST;
+      like[at + q + HALF] = other > LEAST ? other : LEAST;                        // half a turn further
+    }
+    return;
+  }
+  for (let q = 0; q < HALF; q++) {         // the same where that would overflow
     const e = x*cos[q] + y*sin[q];
     like[at + q] = Math.exp(Math.max(scale + e, LOG_MIN));
-    like[at + q + HALF] = Math.exp(Math.max(scale - e, LOG_MIN));               // half a turn further
+    like[at + q + HALF] = Math.exp(Math.max(scale - e, LOG_MIN));
   }
 }
 
-const gain = new Float64Array(LEVELS*PHASES), wide = new Float64Array(3*PHASES), turned = new Float64Array(LEVELS*PHASES);
+// The gain, and what it is before it wanders: for each amplitude the phases more than once around
+const gain = new Float64Array(LEVELS*PHASES), WIDE = 2*PHASES + 2, wide = new Float64Array(LEVELS*WIDE);
 
-/** the gain one symbol further, or back: taps are the probabilities of turns by low phases or more; all are multiplied by scale */
-function wander(levels, stay, taps, low, scale) {
-  for (let l = 0; l < levels; l++) {
-    const at = l*PHASES;
+/** Turns the phases: gain of an amplitude = scale * taps * wide, where taps are the probabilities of turns by low phases or more.
+ * Four of them are done at a time. */
+function turn(l, taps, low, scale) {
+  const to = l*PHASES, from = l*WIDE, count = taps.length;
+  let i = 0;
+  for (; i < count - 2; i += 4) {
+    const w0 = scale*taps[i], w1 = scale*taps[i + 1], w2 = scale*taps[i + 2], w3 = i + 3 < count ? scale*taps[i + 3] : 0;
+    let p = from + (2*PHASES - low - i - 3) % PHASES, d = wide[p], c = wide[p + 1], b = wide[p + 2];
+    p += 3;
+    if (i === 0) for (let q = to; q < to + PHASES; q += 2, p += 2) {
+      const a = wide[p], z = wide[p + 1];
+      gain[q] = w0*a + w1*b + w2*c + w3*d;
+      gain[q + 1] = w0*z + w1*a + w2*b + w3*c;
+      d = b; c = a; b = z;
+    } else for (let q = to; q < to + PHASES; q += 2, p += 2) {
+      const a = wide[p], z = wide[p + 1];
+      gain[q] += w0*a + w1*b + w2*c + w3*d;
+      gain[q + 1] += w0*z + w1*a + w2*b + w3*c;
+      d = b; c = a; b = z;
+    }
+  }
+  for (; i < count; i++) {
+    const w = scale*taps[i];
+    for (let q = to, p = from + (2*PHASES - low - i) % PHASES; q < to + PHASES; q++, p++) gain[q] += w*wide[p];
+  }
+}
+/** Multiplies the gain by the sums of a symbol and lets it wander to the next one, or back. Returns the sum before that; the result is
+ * divided by it. */
+function advance(levels, stay, taps, low, from) {
+  let sum = 0;
+  if (levels === 1) {
     for (let q = 0; q < PHASES; q++) {
-      wide[q] = wide[q + PHASES] = wide[q + 2*PHASES] = gain[at + q]*scale;
-      turned[at + q] = 0;
+      const g = gain[q]*sums[from + q];
+      sum += g;
+      wide[q] = wide[q + PHASES] = g;
     }
-    for (let i = 0; i < taps.length; i++) {
-      const w = taps[i], from = PHASES - low - i;
-      for (let q = 0; q < PHASES; q++) turned[at + q] += w*wide[from + q];
-    }
+    wide[2*PHASES] = wide[0]; wide[2*PHASES + 1] = wide[1];
+    turn(0, taps, low, sum > 0 ? 1/sum : 1);
+    return sum;
   }
-  if (levels === 1) { for (let q = 0; q < PHASES; q++) gain[q] = turned[q]; return; }
-  const share = (1 - stay)/levels;
+  const share = (1 - stay)/LEVELS;         // the amplitude changes first; the order makes no difference
   for (let q = 0; q < PHASES; q++) {
-    let sum = 0;
-    for (let l = 0; l < levels; l++) sum += turned[l*PHASES + q];
-    for (let l = 0; l < levels; l++) gain[l*PHASES + q] = stay*turned[l*PHASES + q] + share*sum;
+    const a = gain[q]*sums[from + q], b = gain[q + PHASES]*sums[from + q + PHASES], c = gain[q + 2*PHASES]*sums[from + q + 2*PHASES];
+    const all = a + b + c, other = share*all;
+    sum += all;
+    wide[q] = wide[q + PHASES] = stay*a + other;
+    wide[q + WIDE] = wide[q + WIDE + PHASES] = stay*b + other;
+    wide[q + 2*WIDE] = wide[q + 2*WIDE + PHASES] = stay*c + other;
   }
+  const scale = sum > 0 ? 1/sum : 1;
+  for (let l = 0; l < LEVELS; l++) {
+    const o = l*WIDE;
+    wide[o + 2*PHASES] = wide[o]; wide[o + 2*PHASES + 1] = wide[o + 1];
+    turn(l, taps, low, scale);
+  }
+  return sum;
 }
 
 /** One run through the symbols; returns the log of the probability of the recording against noise alone. */
@@ -218,17 +270,10 @@ function runForward({levels, stay, ahead, low}, states, base) {
   gain.fill(1/size, 0, size);
   let log = base, product = 1;
   for (let k = 0; k < SYMBOLS; k++) {
-    const at = k*size, from = k*SETS*PHASES + set;
-    let sum = 0;
-    for (let i = 0; i < size; i++) {
-      states[at + i] = gain[i];
-      gain[i] *= sums[from + i];
-      sum += gain[i];
-    }
-    if (!(sum > 0)) sum = TINY;
-    product *= sum;
+    for (let i = 0, at = k*size; i < size; i++) states[at + i] = gain[i];
+    const sum = advance(levels, stay, ahead, low, k*TONE_ROW + set);
+    product *= sum > 0 ? sum : TINY;
     if (product < TINY_PRODUCT) { log += Math.log(product); product = 1; }
-    wander(levels, stay, ahead, low, 1/sum);
   }
   return log + Math.log(product);
 }
@@ -238,26 +283,26 @@ const both = new Float64Array(LEVELS*PHASES);
 
 /** The way back, with the results of runForward: adds the probabilities of the tones to post, multiplied by share. */
 function runBackward({levels, stay, behind, high}, states, share) {
-  const size = levels*PHASES, set = levels > 1 ? PHASES : 0, tables = levels > 1 ? LEVEL_ROW : 0;
+  const size = levels*PHASES, set = levels > 1 ? PHASES : 0;
   gain.fill(1, 0, size);
   for (let k = SYMBOLS - 1; k >= COSTAS_LEN; k--) {
     if (syncOf[k] < 0) {
-      for (let i = 0; i < size; i++) both[i] = states[k*size + i]*gain[i];
+      for (let i = 0, at = k*size; i < size; i++) both[i] = states[at + i]*gain[i];
       let all = 0;
       for (let t = 0; t < TONES; t++) {
-        let sum = 0;
-        for (let l = 0; l < levels; l++) {
-          const a = l*PHASES, b = k*SYMBOL_ROW + tables + l*LEVEL_ROW + t*TONE_ROW;
-          for (let q = 0; q < PHASES; q++) sum += both[a + q]*like[b + q];
+        const from = k*SYMBOL_ROW + t*TONE_ROW + set;
+        let a = 0, b = 0, c = 0, d = 0;
+        for (let i = 0; i < size; i += 4) {
+          a += both[i]*like[from + i];
+          b += both[i + 1]*like[from + i + 1];
+          c += both[i + 2]*like[from + i + 2];
+          d += both[i + 3]*like[from + i + 3];
         }
-        all += chances[t] = sum*toneChance[k*TONES + t];
+        all += chances[t] = (a + b + c + d)*toneChance[k*TONES + t];
       }
       if (all > 0) for (let t = 0, o = dataOf(k)*TONES; t < TONES; t++) post[o + t] += share/all*chances[t];
     }
-    const from = k*SETS*PHASES + set;
-    let sum = 0;
-    for (let i = 0; i < size; i++) sum += gain[i] *= sums[from + i];
-    wander(levels, stay, behind, -high, sum > 0 ? 1/sum : 1);
+    advance(levels, stay, behind, -high, k*TONE_ROW + set);
   }
 }
 
@@ -282,12 +327,15 @@ export function track(count, tones, prior, llr) {
       }
       for (let t = 0; t < TONES; t++) toneChance[o + t] /= all;
     }
-    for (let l = 0; l < SETS; l++) {
-      const at = (k*SETS + l)*PHASES;
-      for (let q = 0; q < PHASES; q++) sums[at + q] = 0;
-      for (let t = 0; t < TONES; t++) {
-        const w = toneChance[o + t], from = k*SYMBOL_ROW + l*LEVEL_ROW + t*TONE_ROW;
-        if (w > 0) for (let q = 0; q < PHASES; q++) sums[at + q] += w*like[from + q];
+    const at = k*TONE_ROW, first = k*SYMBOL_ROW;
+    if (is >= 0) for (let i = 0, from = first + is*TONE_ROW; i < TONE_ROW; i++) sums[at + i] = like[from + i];
+    else {
+      const w0 = toneChance[o], w1 = toneChance[o + 1], w2 = toneChance[o + 2], w3 = toneChance[o + 3];
+      const w4 = toneChance[o + 4], w5 = toneChance[o + 5], w6 = toneChance[o + 6], w7 = toneChance[o + 7];
+      for (let i = 0; i < TONE_ROW; i++) {
+        const f = first + i;
+        sums[at + i] = w0*like[f] + w1*like[f + TONE_ROW] + w2*like[f + 2*TONE_ROW] + w3*like[f + 3*TONE_ROW]
+          + w4*like[f + 4*TONE_ROW] + w5*like[f + 5*TONE_ROW] + w6*like[f + 6*TONE_ROW] + w7*like[f + 7*TONE_ROW];
       }
     }
   }
