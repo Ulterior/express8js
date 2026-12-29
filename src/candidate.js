@@ -2,7 +2,7 @@
 // candidate.js -- demodulate and decode one candidate.
 import * as C from './constants.js';
 import {FFT} from './fft.js';
-import {beliefPropagation} from './bp.js';
+import {beliefPropagation, fewestFailed} from './bp.js';
 import {orderedStatistics} from './osd.js';
 import {encode} from './ldpc.js';
 import {baseCall, isStandardCall, messageType, rareKind, pack, unpack} from './message.js';
@@ -336,16 +336,35 @@ const word = new Uint8Array(LDPC_N), sums = Array.from({length: C.OSD_MAX_TRIES}
 const NO_OSD = -1, OSD_ON_BITS = 0;       // otherwise the number of sums from belief propagation that OSD tries
 const triesAt = {[C.DEPTH_FAST]: NO_OSD, [C.DEPTH_NORMAL]: OSD_ON_BITS, [C.DEPTH_DEEP]: C.OSD_TRIES_DEEP};
 
+// the information in a soft bit, in bits, by the size of its log-likelihood ratio: 1 if it is certain, 0 if it may be anything
+const informationOf = Float64Array.from({length: C.INFORMATION_SIZE + 1}, (_, i) => {
+  const wrong = 1/(1 + Math.exp(i/C.INFORMATION_STEPS));
+  return 1 + wrong*Math.log2(wrong) + (1 - wrong)*Math.log2(1 - wrong);
+});
+function information(set) {
+  let sum = 0;
+  for (let i = 0; i < LDPC_N; i++) {
+    const at = Math.abs(set[i])*C.INFORMATION_STEPS, k = Math.floor(at);
+    sum += at < C.INFORMATION_SIZE ? informationOf[k] + (at - k)*(informationOf[k + 1] - informationOf[k]) : 1;
+  }
+  return sum;
+}
+let promise = 0;                           // of the last soft bits for which no codeword was found, if they had a limit
+
 /** Finds the codeword for a set of soft bits and writes it to word. Returns the number of
- * errors corrected and their weight, or null. learnt: see beliefPropagation */
-function correct(set, known, tries, learnt = null) {
+ * errors corrected and their weight, or null. learnt: see beliefPropagation. OSD takes most of the time. It is left out if the soft
+ * bits promise less than least: their information, less the fewest failed checks of belief propagation. */
+function correct(set, known, tries, learnt = null, least = -Infinity) {
+  promise = Infinity;
   const tried = sums.slice(0, Math.max(tries, 0));
   let errors = 0;
   if (beliefPropagation(set, known, tried, word, learnt)) {
     for (let i = 0; i < LDPC_N; i++) if (word[i] ? set[i] < 0 : set[i] > 0) errors++;
   } else {
+    const hope = tries === NO_OSD || least === -Infinity ? Infinity : information(set) - fewestFailed();
+    if (hope < least) { promise = hope; return null; }
     for (const s of tries === OSD_ON_BITS ? [set] : tried) if ((errors = orderedStatistics(s, known, word)) > 0) break;
-    if (errors <= 0) return null;
+    if (errors <= 0) { promise = hope; return null; }
   }
   let distance = 0;
   for (let i = 0; i < LDPC_N; i++) if ((set[i] >= 0 ? 1 : 0) !== word[i]) distance += Math.abs(set[i]);
@@ -362,14 +381,15 @@ function trackSignal() {
 }
 
 /** Error correction of the soft bits of the tracker. If it fails, what it has learnt about the bits helps the tracker
- * to tell the tones apart, and it tries again. */
+ * to tell the tones apart, and it tries again, unless the soft bits are hopeless. */
 function correctTracked(tries) {
   const set = tracked.slice();
-  let found = correct(set, null, tries, learnt);
+  let found = correct(set, null, tries, learnt, C.TRACK_LEAST_FIRST);
+  if (!found && promise < C.TRACK_LEAST_ROUNDS) return null;
   for (let round = 1; round <= C.TRACK_ROUNDS && !found; round++) {
     for (let i = 0; i < LDPC_N; i++) prior[i] = Math.max(Math.min(C.TRACK_FEEDBACK*(learnt[i] - set[i]), C.TRACK_FEEDBACK_MAX), -C.TRACK_FEEDBACK_MAX);
     track(ALL_MODELS, null, prior, set);
-    found = correct(set, null, round === C.TRACK_ROUNDS ? tries : NO_OSD, learnt);
+    found = correct(set, null, round === C.TRACK_ROUNDS ? tries : NO_OSD, learnt, C.TRACK_LEAST_LAST);
   }
   return found;
 }

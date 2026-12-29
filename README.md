@@ -10,6 +10,11 @@ Two [web pages](#browser) decode live. Try them, there is nothing to install:
 **Decodes signals down to about -23 dB SNR, up to about 1.8 dB weaker than the standard WSJT-X decoder does.** See
 [Sensitivity](https://github.com/Ulterior/express8c#sensitivity) of the C version, which finds the same.
 
+**New in 1.5: `--extra-deep` takes about 9% less time.** It
+[gives up early](https://github.com/Ulterior/express8c/blob/main/OPTIMIZATIONS.md#giving-up-early) on candidates that cannot be decoded.
+In 158 busy slots from KiwiSDR receivers it found as many messages as 1.4.1 (2 lost, 2 new), and in 1,139 slots
+as many as express8c 1.5.0, about 51,000. Everything without `--extra-deep` stays the same.
+
 **New in 1.4: faster with several processor cores, and fewer false messages.** A [`ParallelDecoder`](#decode-with-several-workers) shares the
 work with up to 4 workers, in Node.js and in browsers, and finds the same messages. The pages use it, and the program with `--extra-deep`.
 There are fewer
@@ -32,13 +37,13 @@ JSON, and have a checkbox for the country. 1.3.1 shows fewer
 frequency. Depth 3 and [`--extra-deep`](#--extra-deep) now keep every message that depth 2 finds. Version 1.1.1 found more because
 it no longer [misses strong signals](#why-strong-signals-were-missed).
 
-| Messages in the 54 test recordings | 1.1.0 | 1.1.1 | 1.2.0 | 1.3.0 | 1.4.0 |
-|---|---|---|---|---|---|
-| Depth 1 | 343 | 353 | 353 | 353 | 353 |
-| Depth 2 | 403 | 417 | 430 | 430 | 430 |
-| Depth 3 | 415 | 429 | 447 | 447 | 447 |
-| Depth 2, `--extra-deep` | 444 | 458 | 481 | 490 | 490 |
-| Depth 3, `--extra-deep` | 448 | 464 | 494 | 501 | 502 |
+| Messages in the 54 test recordings | 1.1.0 | 1.1.1 | 1.2.0 | 1.3.0 | 1.4.0 | 1.5.0 |
+|---|---|---|---|---|---|---|
+| Depth 1 | 343 | 353 | 353 | 353 | 353 | 353 |
+| Depth 2 | 403 | 417 | 430 | 430 | 430 | 430 |
+| Depth 3 | 415 | 429 | 447 | 447 | 447 | 447 |
+| Depth 2, `--extra-deep` | 444 | 458 | 481 | 490 | 490 | 490 |
+| Depth 3, `--extra-deep` | 448 | 464 | 494 | 501 | 502 | 502 |
 
 1.2.1 fixes the connection to about half of the KiwiSDR receivers, those at `proxy.kiwisdr.com`, and makes the KiwiSDR page work on
 [GitHub Pages](#github-pages).
@@ -86,7 +91,7 @@ versions 1.4.4 and 1.4.0, find 502:
 | Project | Depth 2 ST | Depth 3 ST | Depth 2 MT4 | Depth 3 MT4 |
 |---|---|---|---|---|
 | [express8c](https://github.com/Ulterior/express8c) (C) | 112 ms | 203 ms | 66 ms | 115 ms |
-| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 841 ms | 1505 ms | 625 ms | 1002 ms |
+| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 762 ms | 1307 ms | 574 ms | 879 ms |
 | [express8net](https://github.com/Ulterior/express8net) (C#, .NET 10) | 313 ms | 458 ms | 176 ms | 253 ms |
 | [express8java](https://github.com/Ulterior/express8java) (Java 21) | 577 ms | 914 ms | 319 ms | 476 ms |
 | [express8rust](https://github.com/Ulterior/express8rust) (Rust) | 174 ms | 283 ms | 102 ms | 160 ms |
@@ -469,8 +474,8 @@ The list is [cty.dat](https://www.country-files.com), next to the program. For a
 | 1 | One stage, basic error correction | 353 | 114 ms |
 | 2 | Three stages, stronger error correction, a second try for signals that do not decode | 430 | 240 ms |
 | 3 | All of depth 2, then weaker candidates and harder error correction on what is left | 447 | 504 ms |
-| 2 `--extra-deep` | All of depth 2, then follows the phase of the signals that are left, see [below](#--extra-deep) | 490 | 841 ms |
-| 3 `--extra-deep` | The same, and tries harder | 502 | 1505 ms |
+| 2 `--extra-deep` | All of depth 2, then follows the phase of the signals that are left, see [below](#--extra-deep) | 490 | 762 ms |
+| 3 `--extra-deep` | The same, and tries harder | 502 | 1307 ms |
 
 The times are for a decoder that stays in memory, on the server described at the top.
 

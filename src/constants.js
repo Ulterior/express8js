@@ -191,11 +191,20 @@ export const TRACK_SLOW = {step: 0.4, stay: 0.7, offsets: 1};      // slow fadin
 export const TRACK_LOOSE = {step: 3.0, stay: 0.5, offsets: 0};     // the phase says next to nothing
 export const TRACK_STEADY = {step: 0.2, stay: 1, offsets: 5};      // no fading
 export const TRACK_TAP_MIN = 1e-4;         // less likely steps are left out
+export const TRACK_EVEN_MAX = 1e-7;        // a step whose second wave around the circle is less than this counts as a mean and one wave
 export const TRACK_ROUNDS = 2;             // rounds with what the error correction has learnt ...
 export const TRACK_FEEDBACK = 0.8;         //   ... and the share of it that is used
 export const TRACK_FEEDBACK_MAX = 8;
 export const TRACK_KNOWN = 20;             // log-likelihood ratio of a bit that is known a priori
 export const TRACK_OSD_TRIES = 2;
+// What the soft bits of the tracker have to promise, or OSD is left out: their information in bits, of which a message needs 91,
+// less the least number of failed checks in belief propagation. The least with which a message was found in 861 busy slots is
+// given behind.
+export const TRACK_LEAST_FIRST = -15;      // in the first round: -8
+export const TRACK_LEAST_ROUNDS = 5;       // in the first round, for more rounds: 11
+export const TRACK_LEAST_LAST = 8;         // in the last round: 15
+export const INFORMATION_STEPS = 16;       // table of the information in a soft bit: steps for a log-likelihood ratio of 1 ...
+export const INFORMATION_SIZE = 256;       //   ... and all of them
 export const TRACK_TRIES = 3;              // second tries, as above: at depth 2; all of these at depth 3
 export const TRACK_TRY_STEPS = [[-1, 0], [1, 0], [-2, 0], [2, 0], [-3, 0], [3, 0], [0, -1], [0, 1], [0, -2], [0, 2]];
 export const TRACK_UNLIKELY = 5;           // models this much (e^5) less likely than the best are left out

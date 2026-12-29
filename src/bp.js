@@ -80,11 +80,16 @@ function countFailed() {
   return failed;
 }
 
+let fewest = LDPC_M;
+/** the fewest checks that failed in a round of the last call of beliefPropagation */
+export const fewestFailed = () => fewest;
+
 /** Returns true if it finds a valid codeword, which it writes to word. known[i] = 1: bit i
  * is known. saved: gets the running sums after each of the first rounds; learnt, if not null, the
  * soft bits of round BP_LEARNT. */
 export function beliefPropagation(llr, known, saved, word, learnt) {
   let stalled = 0, before = 0;
+  fewest = LDPC_M;
   toBit.fill(0);
   total.fill(0);
   for (let round = 0; ; round++) {
@@ -98,6 +103,7 @@ export function beliefPropagation(llr, known, saved, word, learnt) {
     if (learnt && round === BP_LEARNT) learnt.set(z);
 
     const failed = countFailed();
+    if (failed < fewest) fewest = failed;
     if (failed === 0) {
       let crc = 0;
       for (let i = 0; i < LDPC_N; i++) word[i] = z[i] > 0 ? 1 : 0;

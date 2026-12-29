@@ -27,7 +27,8 @@ const sin = Float64Array.from({length: HALF}, (_, q) => Math.sin(TWO_PI*q/PHASES
 
 /** How the gain changes from one symbol to the next. step: standard deviation of the phase, stay: probability that the
  * amplitude stays, offset: of the frequency. ahead: probability of a turn by low ... high phases; behind: the same
- * seen backwards. */
+ * seen backwards. even: if any phase may follow any other, the same as a mean, one wave around the circle, and what is missing half
+ * a turn away; otherwise null. */
 function model(levels, {step, stay, offsets}, offset = 0) {
   const p = Float64Array.from({length: PHASES}, (_, i) => {
     let sum = 0;
@@ -41,7 +42,9 @@ function model(levels, {step, stay, offsets}, offset = 0) {
   for (let h = 1 - HALF; h < HALF; h++) if (p[h + HALF] >= C.TRACK_TAP_MIN*all) turns.push(h);
   const kept = turns.reduce((sum, h) => sum + p[h + HALF], 0), low = turns[0], high = turns.at(-1);
   const ahead = Float64Array.from({length: high - low + 1}, (_, i) => p[low + i + HALF]/kept);
-  return {levels, stay, odds: -Math.log(2*offsets + 1), low, high, ahead, behind: ahead.slice().reverse()};
+  const mean = all/kept/PHASES, nearlyEven = Math.exp(-2*step*step) < C.TRACK_EVEN_MAX;
+  const even = nearlyEven ? {mean, wave: 2*Math.exp(-0.5*step*step)*mean, gap: p[0]/kept} : null;
+  return {levels, stay, even, odds: -Math.log(2*offsets + 1), low, high, ahead, behind: ahead.slice().reverse()};
 }
 const family = (levels, kind) => Array.from({length: 2*kind.offsets + 1}, (_, i) => model(levels, kind, i - kind.offsets));
 // The first one, where the gain fades fast, serves alone for a first test.
@@ -232,9 +235,28 @@ function turn(l, taps, low, scale) {
     for (let q = to, p = from + (2*PHASES - low - i) % PHASES; q < to + PHASES; q++, p++) gain[q] += w*wide[p];
   }
 }
+/** The same if any phase may follow any other */
+function turnEvenly(l, {mean, wave, gap}, scale) {
+  const to = l*PHASES, from = l*WIDE;
+  let sum = 0, x = 0, y = 0;
+  for (let q = 0; q < HALF; q++) {
+    const a = wide[from + q], b = wide[from + q + HALF];
+    sum += a + b;
+    x += (a - b)*cos[q];
+    y += (a - b)*sin[q];
+  }
+  const middle = scale*mean*sum, less = scale*gap;
+  x *= scale*wave;
+  y *= scale*wave;
+  for (let q = 0; q < HALF; q++) {
+    const w = x*cos[q] + y*sin[q];
+    gain[to + q] = middle + w - less*wide[from + q + HALF];
+    gain[to + q + HALF] = middle - w - less*wide[from + q];
+  }
+}
 /** Multiplies the gain by the sums of a symbol and lets it wander to the next one, or back. Returns the sum before that; the result is
  * divided by it. */
-function advance(levels, stay, taps, low, from) {
+function advance(levels, stay, even, taps, low, from) {
   let sum = 0;
   if (levels === 1) {
     for (let q = 0; q < PHASES; q++) {
@@ -259,19 +281,19 @@ function advance(levels, stay, taps, low, from) {
   for (let l = 0; l < LEVELS; l++) {
     const o = l*WIDE;
     wide[o + 2*PHASES] = wide[o]; wide[o + 2*PHASES + 1] = wide[o + 1];
-    turn(l, taps, low, scale);
+    if (even) turnEvenly(l, even, scale); else turn(l, taps, low, scale);
   }
   return sum;
 }
 
 /** One run through the symbols; returns the log of the probability of the recording against noise alone. */
-function runForward({levels, stay, ahead, low}, states, base) {
+function runForward({levels, stay, even, ahead, low}, states, base) {
   const size = levels*PHASES, set = levels > 1 ? PHASES : 0;
   gain.fill(1/size, 0, size);
   let log = base, product = 1;
   for (let k = 0; k < SYMBOLS; k++) {
     for (let i = 0, at = k*size; i < size; i++) states[at + i] = gain[i];
-    const sum = advance(levels, stay, ahead, low, k*TONE_ROW + set);
+    const sum = advance(levels, stay, even, ahead, low, k*TONE_ROW + set);
     product *= sum > 0 ? sum : TINY;
     if (product < TINY_PRODUCT) { log += Math.log(product); product = 1; }
   }
@@ -282,7 +304,7 @@ const toneChance = new Float64Array(SYMBOLS*TONES), post = new Float64Array(DATA
 const both = new Float64Array(LEVELS*PHASES);
 
 /** The way back, with the results of runForward: adds the probabilities of the tones to post, multiplied by share. */
-function runBackward({levels, stay, behind, high}, states, share) {
+function runBackward({levels, stay, even, behind, high}, states, share) {
   const size = levels*PHASES, set = levels > 1 ? PHASES : 0;
   gain.fill(1, 0, size);
   for (let k = SYMBOLS - 1; k >= COSTAS_LEN; k--) {
@@ -302,7 +324,7 @@ function runBackward({levels, stay, behind, high}, states, share) {
       }
       if (all > 0) for (let t = 0, o = dataOf(k)*TONES; t < TONES; t++) post[o + t] += share/all*chances[t];
     }
-    advance(levels, stay, behind, -high, k*TONE_ROW + set);
+    advance(levels, stay, even, behind, -high, k*TONE_ROW + set);
   }
 }
 

@@ -1,4 +1,4 @@
-/*! express8js 1.4.1, FT8 decoder and encoder. Copyright (C) 2026 Leo, LY1H. License: GPL-3.0-only.
+/*! express8js 1.5.0, FT8 decoder and encoder. Copyright (C) 2026 Leo, LY1H. License: GPL-3.0-only.
  * Source code, license and credits: https://github.com/Ulterior/express8js */
 var createExpress8js = function express8jsCode() {
 var library = (function (exports) {
@@ -198,11 +198,20 @@ var library = (function (exports) {
   const TRACK_LOOSE = {step: 3.0, stay: 0.5, offsets: 0};     // the phase says next to nothing
   const TRACK_STEADY = {step: 0.2, stay: 1, offsets: 5};      // no fading
   const TRACK_TAP_MIN = 1e-4;         // less likely steps are left out
+  const TRACK_EVEN_MAX = 1e-7;        // a step whose second wave around the circle is less than this counts as a mean and one wave
   const TRACK_ROUNDS = 2;             // rounds with what the error correction has learnt ...
   const TRACK_FEEDBACK = 0.8;         //   ... and the share of it that is used
   const TRACK_FEEDBACK_MAX = 8;
   const TRACK_KNOWN = 20;             // log-likelihood ratio of a bit that is known a priori
   const TRACK_OSD_TRIES = 2;
+  // What the soft bits of the tracker have to promise, or OSD is left out: their information in bits, of which a message needs 91,
+  // less the least number of failed checks in belief propagation. The least with which a message was found in 861 busy slots is
+  // given behind.
+  const TRACK_LEAST_FIRST = -15;      // in the first round: -8
+  const TRACK_LEAST_ROUNDS = 5;       // in the first round, for more rounds: 11
+  const TRACK_LEAST_LAST = 8;         // in the last round: 15
+  const INFORMATION_STEPS = 16;       // table of the information in a soft bit: steps for a log-likelihood ratio of 1 ...
+  const INFORMATION_SIZE = 256;       //   ... and all of them
   const TRACK_TRIES = 3;              // second tries, as above: at depth 2; all of these at depth 3
   const TRACK_TRY_STEPS = [[-1, 0], [1, 0], [-2, 0], [2, 0], [-3, 0], [3, 0], [0, -1], [0, 1], [0, -2], [0, 2]];
   const TRACK_UNLIKELY = 5;           // models this much (e^5) less likely than the best are left out
@@ -780,6 +789,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     I3_RTTY: I3_RTTY,
     I3_STANDARD: I3_STANDARD,
     I3_STANDARD_P: I3_STANDARD_P,
+    INFORMATION_SIZE: INFORMATION_SIZE,
+    INFORMATION_STEPS: INFORMATION_STEPS,
     LABEL_CHARS: LABEL_CHARS,
     LABEL_EDGE: LABEL_EDGE,
     LABEL_GAP: LABEL_GAP,
@@ -976,6 +987,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     TRACK_CHECK_ERRORS_RARE: TRACK_CHECK_ERRORS_RARE,
     TRACK_CHECK_SHARE: TRACK_CHECK_SHARE,
     TRACK_CHECK_SLACK: TRACK_CHECK_SLACK,
+    TRACK_EVEN_MAX: TRACK_EVEN_MAX,
     TRACK_EXP_SAFE: TRACK_EXP_SAFE,
     TRACK_FAST: TRACK_FAST,
     TRACK_FEEDBACK: TRACK_FEEDBACK,
@@ -984,6 +996,9 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     TRACK_HIT: TRACK_HIT,
     TRACK_HIT_NOISE: TRACK_HIT_NOISE,
     TRACK_KNOWN: TRACK_KNOWN,
+    TRACK_LEAST_FIRST: TRACK_LEAST_FIRST,
+    TRACK_LEAST_LAST: TRACK_LEAST_LAST,
+    TRACK_LEAST_ROUNDS: TRACK_LEAST_ROUNDS,
     TRACK_LEVELS: TRACK_LEVELS,
     TRACK_LLR: TRACK_LLR,
     TRACK_LOG_MIN: TRACK_LOG_MIN,
@@ -1447,11 +1462,16 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     return failed;
   }
 
+  let fewest = LDPC_M;
+  /** the fewest checks that failed in a round of the last call of beliefPropagation */
+  const fewestFailed = () => fewest;
+
   /** Returns true if it finds a valid codeword, which it writes to word. known[i] = 1: bit i
    * is known. saved: gets the running sums after each of the first rounds; learnt, if not null, the
    * soft bits of round BP_LEARNT. */
   function beliefPropagation(llr, known, saved, word, learnt) {
     let stalled = 0, before = 0;
+    fewest = LDPC_M;
     toBit.fill(0);
     total.fill(0);
     for (let round = 0; ; round++) {
@@ -1465,6 +1485,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       if (learnt && round === BP_LEARNT) learnt.set(z);
 
       const failed = countFailed();
+      if (failed < fewest) fewest = failed;
       if (failed === 0) {
         let crc = 0;
         for (let i = 0; i < LDPC_N$2; i++) word[i] = z[i] > 0 ? 1 : 0;
@@ -2250,7 +2271,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   /** How the gain changes from one symbol to the next. step: standard deviation of the phase, stay: probability that the
    * amplitude stays, offset: of the frequency. ahead: probability of a turn by low ... high phases; behind: the same
-   * seen backwards. */
+   * seen backwards. even: if any phase may follow any other, the same as a mean, one wave around the circle, and what is missing half
+   * a turn away; otherwise null. */
   function model(levels, {step, stay, offsets}, offset = 0) {
     const p = Float64Array.from({length: PHASES}, (_, i) => {
       let sum = 0;
@@ -2264,7 +2286,9 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     for (let h = 1 - HALF$2; h < HALF$2; h++) if (p[h + HALF$2] >= TRACK_TAP_MIN*all) turns.push(h);
     const kept = turns.reduce((sum, h) => sum + p[h + HALF$2], 0), low = turns[0], high = turns.at(-1);
     const ahead = Float64Array.from({length: high - low + 1}, (_, i) => p[low + i + HALF$2]/kept);
-    return {levels, stay, odds: -Math.log(2*offsets + 1), low, high, ahead, behind: ahead.slice().reverse()};
+    const mean = all/kept/PHASES, nearlyEven = Math.exp(-2*step*step) < TRACK_EVEN_MAX;
+    const even = nearlyEven ? {mean, wave: 2*Math.exp(-0.5*step*step)*mean, gap: p[0]/kept} : null;
+    return {levels, stay, even, odds: -Math.log(2*offsets + 1), low, high, ahead, behind: ahead.slice().reverse()};
   }
   const family = (levels, kind) => Array.from({length: 2*kind.offsets + 1}, (_, i) => model(levels, kind, i - kind.offsets));
   // The first one, where the gain fades fast, serves alone for a first test.
@@ -2455,9 +2479,28 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       for (let q = to, p = from + (2*PHASES - low - i) % PHASES; q < to + PHASES; q++, p++) gain[q] += w*wide[p];
     }
   }
+  /** The same if any phase may follow any other */
+  function turnEvenly(l, {mean, wave, gap}, scale) {
+    const to = l*PHASES, from = l*WIDE;
+    let sum = 0, x = 0, y = 0;
+    for (let q = 0; q < HALF$2; q++) {
+      const a = wide[from + q], b = wide[from + q + HALF$2];
+      sum += a + b;
+      x += (a - b)*cos[q];
+      y += (a - b)*sin[q];
+    }
+    const middle = scale*mean*sum, less = scale*gap;
+    x *= scale*wave;
+    y *= scale*wave;
+    for (let q = 0; q < HALF$2; q++) {
+      const w = x*cos[q] + y*sin[q];
+      gain[to + q] = middle + w - less*wide[from + q + HALF$2];
+      gain[to + q + HALF$2] = middle - w - less*wide[from + q];
+    }
+  }
   /** Multiplies the gain by the sums of a symbol and lets it wander to the next one, or back. Returns the sum before that; the result is
    * divided by it. */
-  function advance(levels, stay, taps, low, from) {
+  function advance(levels, stay, even, taps, low, from) {
     let sum = 0;
     if (levels === 1) {
       for (let q = 0; q < PHASES; q++) {
@@ -2482,19 +2525,19 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     for (let l = 0; l < LEVELS; l++) {
       const o = l*WIDE;
       wide[o + 2*PHASES] = wide[o]; wide[o + 2*PHASES + 1] = wide[o + 1];
-      turn(l, taps, low, scale);
+      if (even) turnEvenly(l, even, scale); else turn(l, taps, low, scale);
     }
     return sum;
   }
 
   /** One run through the symbols; returns the log of the probability of the recording against noise alone. */
-  function runForward({levels, stay, ahead, low}, states, base) {
+  function runForward({levels, stay, even, ahead, low}, states, base) {
     const size = levels*PHASES, set = levels > 1 ? PHASES : 0;
     gain.fill(1/size, 0, size);
     let log = base, product = 1;
     for (let k = 0; k < SYMBOLS$2; k++) {
       for (let i = 0, at = k*size; i < size; i++) states[at + i] = gain[i];
-      const sum = advance(levels, stay, ahead, low, k*TONE_ROW + set);
+      const sum = advance(levels, stay, even, ahead, low, k*TONE_ROW + set);
       product *= sum > 0 ? sum : TINY;
       if (product < TINY_PRODUCT) { log += Math.log(product); product = 1; }
     }
@@ -2505,7 +2548,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   const both = new Float64Array(LEVELS*PHASES);
 
   /** The way back, with the results of runForward: adds the probabilities of the tones to post, multiplied by share. */
-  function runBackward({levels, stay, behind, high}, states, share) {
+  function runBackward({levels, stay, even, behind, high}, states, share) {
     const size = levels*PHASES, set = levels > 1 ? PHASES : 0;
     gain.fill(1, 0, size);
     for (let k = SYMBOLS$2 - 1; k >= COSTAS_LEN$1; k--) {
@@ -2525,7 +2568,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
         }
         if (all > 0) for (let t = 0, o = dataOf(k)*TONES$2; t < TONES$2; t++) post[o + t] += share/all*chances[t];
       }
-      advance(levels, stay, behind, -high, k*TONE_ROW + set);
+      advance(levels, stay, even, behind, -high, k*TONE_ROW + set);
     }
   }
 
@@ -2909,16 +2952,35 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   const NO_OSD = -1, OSD_ON_BITS = 0;       // otherwise the number of sums from belief propagation that OSD tries
   const triesAt = {[DEPTH_FAST]: NO_OSD, [DEPTH_NORMAL]: OSD_ON_BITS, [DEPTH_DEEP]: OSD_TRIES_DEEP};
 
+  // the information in a soft bit, in bits, by the size of its log-likelihood ratio: 1 if it is certain, 0 if it may be anything
+  const informationOf = Float64Array.from({length: INFORMATION_SIZE + 1}, (_, i) => {
+    const wrong = 1/(1 + Math.exp(i/INFORMATION_STEPS));
+    return 1 + wrong*Math.log2(wrong) + (1 - wrong)*Math.log2(1 - wrong);
+  });
+  function information(set) {
+    let sum = 0;
+    for (let i = 0; i < LDPC_N; i++) {
+      const at = Math.abs(set[i])*INFORMATION_STEPS, k = Math.floor(at);
+      sum += at < INFORMATION_SIZE ? informationOf[k] + (at - k)*(informationOf[k + 1] - informationOf[k]) : 1;
+    }
+    return sum;
+  }
+  let promise = 0;                           // of the last soft bits for which no codeword was found, if they had a limit
+
   /** Finds the codeword for a set of soft bits and writes it to word. Returns the number of
-   * errors corrected and their weight, or null. learnt: see beliefPropagation */
-  function correct(set, known, tries, learnt = null) {
+   * errors corrected and their weight, or null. learnt: see beliefPropagation. OSD takes most of the time. It is left out if the soft
+   * bits promise less than least: their information, less the fewest failed checks of belief propagation. */
+  function correct(set, known, tries, learnt = null, least = -Infinity) {
+    promise = Infinity;
     const tried = sums.slice(0, Math.max(tries, 0));
     let errors = 0;
     if (beliefPropagation(set, known, tried, word, learnt)) {
       for (let i = 0; i < LDPC_N; i++) if (word[i] ? set[i] < 0 : set[i] > 0) errors++;
     } else {
+      const hope = tries === NO_OSD || least === -Infinity ? Infinity : information(set) - fewestFailed();
+      if (hope < least) { promise = hope; return null; }
       for (const s of tries === OSD_ON_BITS ? [set] : tried) if ((errors = orderedStatistics(s, known, word)) > 0) break;
-      if (errors <= 0) return null;
+      if (errors <= 0) { promise = hope; return null; }
     }
     let distance = 0;
     for (let i = 0; i < LDPC_N; i++) if ((set[i] >= 0 ? 1 : 0) !== word[i]) distance += Math.abs(set[i]);
@@ -2935,14 +2997,15 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   }
 
   /** Error correction of the soft bits of the tracker. If it fails, what it has learnt about the bits helps the tracker
-   * to tell the tones apart, and it tries again. */
+   * to tell the tones apart, and it tries again, unless the soft bits are hopeless. */
   function correctTracked(tries) {
     const set = tracked.slice();
-    let found = correct(set, null, tries, learnt);
+    let found = correct(set, null, tries, learnt, TRACK_LEAST_FIRST);
+    if (!found && promise < TRACK_LEAST_ROUNDS) return null;
     for (let round = 1; round <= TRACK_ROUNDS && !found; round++) {
       for (let i = 0; i < LDPC_N; i++) prior[i] = Math.max(Math.min(TRACK_FEEDBACK*(learnt[i] - set[i]), TRACK_FEEDBACK_MAX), -8);
       track(ALL_MODELS, null, prior, set);
-      found = correct(set, null, round === TRACK_ROUNDS ? tries : NO_OSD, learnt);
+      found = correct(set, null, round === TRACK_ROUNDS ? tries : NO_OSD, learnt, TRACK_LEAST_LAST);
     }
     return found;
   }
