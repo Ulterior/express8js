@@ -5,7 +5,8 @@
 // Between passes only the signals just decoded are subtracted. Most candidates are far from
 // them in frequency, so the next pass would demodulate the same data and fail in the same
 // way. A candidate that failed is skipped if the changes since then, within the band it is
-// demodulated from, add up to less than 1e-8 of the energy of that band.
+// demodulated from, add up to less than 1e-8 of the energy of that band. Beyond depth 2 every stage subtracts all signals anew and
+// in another way, which changes every band a little, so there the limit is higher.
 import {BAND_ABOVE, BAND_ALIGN, BAND_BELOW, BAND_BLOCK, BAND_BLOCKS, BAND_FFT, BAND_MARGIN_HIGH, BAND_MARGIN_LOW, BAND_MAX_BIN,
   BAUD, FREQ_SEARCH, REUSE_CHANGE, SAMPLE_RATE, SLOT_SAMPLES, TWO_PI} from './constants.js';
 import {FFT} from './fft.js';
@@ -18,6 +19,9 @@ export class Band {
   #turnR = new Float64Array(BAND_MAX_BIN); #turnI = new Float64Array(BAND_MAX_BIN);
   #energy; #changes; #failures;
   #low = 0; #high = 0;                     // bins
+
+  /** the limit of this stage */
+  reuse = REUSE_CHANGE;
 
   constructor() {
     this.spectrum = {re: new Float64Array(BAND_MAX_BIN), im: new Float64Array(BAND_MAX_BIN)};
@@ -86,7 +90,7 @@ export class Band {
       if (failure.how !== FAILED_SYNC && (apriori || failure.method !== method)) return false;
       let moved = 0;                       // amplitudes add up at worst
       for (const change of this.#changes.slice(failure.pass + 1)) moved += Math.sqrt(change[high] - change[low]);
-      return moved*moved <= REUSE_CHANGE*(this.#energy[high] - this.#energy[low]);
+      return moved*moved <= this.reuse*(this.#energy[high] - this.#energy[low]);
     });
   }
 }

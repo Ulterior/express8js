@@ -1,4 +1,4 @@
-/*! express8js 1.5.0, FT8 decoder and encoder. Copyright (C) 2026 Leo, LY1H. License: GPL-3.0-only.
+/*! express8js 1.6.0, FT8 decoder and encoder. Copyright (C) 2026 Leo, LY1H. License: GPL-3.0-only.
  * Source code, license and credits: https://github.com/Ulterior/express8js */
 var createExpress8js = function express8jsCode() {
 var library = (function (exports) {
@@ -84,7 +84,12 @@ var library = (function (exports) {
   const FILTER_LEN$1 = 4000;            // length of the low-pass filter
   const SUB_BLOCK$1 = 16;               // its output is computed every 16th sample
   const SUB_BLOCKS$1 = SIGNAL_SAMPLES$1/SUB_BLOCK$1;
-  const FILTER_LEN_LONG$1 = 9600;       // the same in the last stage of extraDeep
+  const FILTER_LEN_LONG$1 = 9600;       // the same in the second stage of extraDeep
+  const TOGETHER_NEAR$1 = 50;           // Hz: stations closer than this overlap; their amplitudes are found together, ...
+  const TOGETHER_BLOCKS$1 = 4;          //   ... at every 4th block, ...
+  const TOGETHER_ROUNDS$1 = 15;         //   ... in this many rounds, ...
+  const TOGETHER_DAMP$1 = 0.01;         //   ... a little too small, in case two of them are hardly different
+  const TOGETHER_LEAST$1 = 1e-4;        // less of the filter's window than this is none
   const PHASE_BLOCK$1 = 32;             // samples per phase block
   const PULSE_FLAT$1 = 1e-9;            // a pulse counts as over when its phase is this near to its end
   const TRIALS$1 = 3;                   // start times compared by the refinement
@@ -105,7 +110,7 @@ var library = (function (exports) {
   const EARLY_MAX_DT = 0.396;         // s: later signals are not complete at the middle stage
   const PASSES_FAST = 2;              // passes per stage at depth 1 ...
   const PASSES_FULL = 3;              //   ... and at depths 2 and 3
-  const MAX_PASSES = 15;              // searches per recording
+  const MAX_PASSES = 18;              // searches per recording
 
   // band searched, Hz
   const BAND_LOW = 200;
@@ -157,7 +162,9 @@ var library = (function (exports) {
   const SNR_RATIO_FLOOR = 0.001;      //   ... the ratio counts as this
   const QUAL_SCALE = 60;              // quality = 1 - (errors + distance)/60
   const REUSE_CHANGE = 1e-8;          // a failed candidate is tried again if its band
-                                             // changed by more than this share of its energy
+                                             // changed by more than this share of its energy, ...
+  const REUSE_CHANGE_DEEP = 1e-4;     //   ... beyond depth 2 ...
+  const REUSE_CHANGE_LAST = 1e-2;     //   ... and in the last stage of extraDeep
 
   // noise baseline
   const BASE_SEGMENTS = 10;
@@ -180,6 +187,7 @@ var library = (function (exports) {
   // ordered-statistics decoding
   const OSD_TRIES_DEEP = 2;           // sets of soft bits tried at depth 3
   const OSD_MAX_TRIES = 3;            //   ... and with the channel tracker, too
+  const OSD_LEAST_MORE = 12;          // what they have to promise for more than the first set of them
   const OSD_PIVOT_EXTRA$1 = 20;         // columns past LDPC_K searched for a pivot
   const OSD_TEST_BITS$1 = 40;           // parity bits looked at first ...
   const OSD_MAX_ERRORS$1 = 12;          //   ... and the most errors allowed in them
@@ -210,6 +218,7 @@ var library = (function (exports) {
   const TRACK_LEAST_FIRST = -15;      // in the first round: -8
   const TRACK_LEAST_ROUNDS = 5;       // in the first round, for more rounds: 11
   const TRACK_LEAST_LAST = 8;         // in the last round: 15
+  const TRACK_LEAST_OTHERS = 45;      // in the first round, to try those of the decoder without the tracker, too
   const INFORMATION_STEPS = 16;       // table of the information in a soft bit: steps for a log-likelihood ratio of 1 ...
   const INFORMATION_SIZE = 256;       //   ... and all of them
   const TRACK_TRIES = 3;              // second tries, as above: at depth 2; all of these at depth 3
@@ -834,6 +843,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     NONSTD_WORDS_MIN: NONSTD_WORDS_MIN,
     NUTTALL: NUTTALL,
     OSD_HASH_BITS: OSD_HASH_BITS$1,
+    OSD_LEAST_MORE: OSD_LEAST_MORE,
     OSD_MAX_ERRORS: OSD_MAX_ERRORS$1,
     OSD_MAX_TRIES: OSD_MAX_TRIES,
     OSD_PIVOT_EXTRA: OSD_PIVOT_EXTRA$1,
@@ -867,6 +877,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     RESAMPLE_BETA: RESAMPLE_BETA,
     RESAMPLE_CROSSINGS: RESAMPLE_CROSSINGS,
     REUSE_CHANGE: REUSE_CHANGE,
+    REUSE_CHANGE_DEEP: REUSE_CHANGE_DEEP,
+    REUSE_CHANGE_LAST: REUSE_CHANGE_LAST,
     RGB: RGB,
     RGB_BOX: RGB_BOX,
     RGB_RULER: RGB_RULER,
@@ -972,6 +984,11 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     TINY: TINY$1,
     TINY_POWER: TINY_POWER,
     TINY_PRODUCT: TINY_PRODUCT$1,
+    TOGETHER_BLOCKS: TOGETHER_BLOCKS$1,
+    TOGETHER_DAMP: TOGETHER_DAMP$1,
+    TOGETHER_LEAST: TOGETHER_LEAST$1,
+    TOGETHER_NEAR: TOGETHER_NEAR$1,
+    TOGETHER_ROUNDS: TOGETHER_ROUNDS$1,
     TOKENS: TOKENS,
     TOKEN_CQ: TOKEN_CQ,
     TOKEN_CQ_ABC: TOKEN_CQ_ABC,
@@ -998,6 +1015,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     TRACK_KNOWN: TRACK_KNOWN,
     TRACK_LEAST_FIRST: TRACK_LEAST_FIRST,
     TRACK_LEAST_LAST: TRACK_LEAST_LAST,
+    TRACK_LEAST_OTHERS: TRACK_LEAST_OTHERS,
     TRACK_LEAST_ROUNDS: TRACK_LEAST_ROUNDS,
     TRACK_LEVELS: TRACK_LEVELS,
     TRACK_LLR: TRACK_LLR,
@@ -2792,6 +2810,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   const tonePower = new Float64Array(SYMBOLS$1*TONES$1);
   const ampR$1 = new Float64Array(SYMBOLS$1*TONES$1), ampI$1 = new Float64Array(SYMBOLS$1*TONES$1);      // in the order of the bits they stand for
+  const savedPower = new Float64Array(SYMBOLS$1*TONES$1), savedR = new Float64Array(SYMBOLS$1*TONES$1), savedI = new Float64Array(SYMBOLS$1*TONES$1);
   function demodulateSymbol(start, k) {
     const at = start + k*DOWN_SYMBOL, o = k*TONES$1;
     if (inside(at)) symbolTones(PAD$1 + at);
@@ -2966,20 +2985,25 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     return sum;
   }
   let promise = 0;                           // of the last soft bits for which no codeword was found, if they had a limit
+  let hoped = 0;                             // the same, but also if a codeword was found by OSD and is no message
 
   /** Finds the codeword for a set of soft bits and writes it to word. Returns the number of
    * errors corrected and their weight, or null. learnt: see beliefPropagation. OSD takes most of the time. It is left out if the soft
-   * bits promise less than least: their information, less the fewest failed checks of belief propagation. */
-  function correct(set, known, tries, learnt = null, least = -Infinity) {
+   * bits promise less than least: their information, less the fewest failed checks of belief propagation. All but the first of its
+   * attempts need still more, OSD_LEAST_MORE. from: leave out this many attempts, which have failed on the same soft bits before. */
+  function correct(set, known, tries, learnt = null, least = -Infinity, from = 0) {
     promise = Infinity;
+    hoped = TRACK_LEAST_ROUNDS;
     const tried = sums.slice(0, Math.max(tries, 0));
     let errors = 0;
     if (beliefPropagation(set, known, tried, word, learnt)) {
       for (let i = 0; i < LDPC_N; i++) if (word[i] ? set[i] < 0 : set[i] > 0) errors++;
     } else {
       const hope = tries === NO_OSD || least === -Infinity ? Infinity : information(set) - fewestFailed();
+      hoped = hope;
       if (hope < least) { promise = hope; return null; }
-      for (const s of tries === OSD_ON_BITS ? [set] : tried) if ((errors = orderedStatistics(s, known, word)) > 0) break;
+      const attempts = tries === OSD_ON_BITS ? 1 : hope < OSD_LEAST_MORE ? Math.min(tried.length, 1) : tried.length;
+      for (let i = from; i < attempts; i++) if ((errors = orderedStatistics(tries === OSD_ON_BITS ? set : tried[i], known, word)) > 0) break;
       if (errors <= 0) { promise = hope; return null; }
     }
     let distance = 0;
@@ -2996,16 +3020,19 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     return track(FIRST_ONLY, null, null, null) >= TRACK_FIRST && track(ALL_MODELS, null, null, tracked) >= TRACK_ALL;
   }
 
+  let firstHope = 0;                         // what the soft bits of its first round promised
+
   /** Error correction of the soft bits of the tracker. If it fails, what it has learnt about the bits helps the tracker
-   * to tell the tones apart, and it tries again, unless the soft bits are hopeless. */
-  function correctTracked(tries) {
+   * to tell the tones apart, and it tries again, unless the soft bits are hopeless. from: see correct */
+  function correctTracked(tries, from) {
     const set = tracked.slice();
-    let found = correct(set, null, tries, learnt, TRACK_LEAST_FIRST);
+    let found = correct(set, null, tries, learnt, TRACK_LEAST_FIRST, from);
+    firstHope = hoped;
     if (!found && promise < TRACK_LEAST_ROUNDS) return null;
     for (let round = 1; round <= TRACK_ROUNDS && !found; round++) {
       for (let i = 0; i < LDPC_N; i++) prior[i] = Math.max(Math.min(TRACK_FEEDBACK*(learnt[i] - set[i]), TRACK_FEEDBACK_MAX), -8);
       track(ALL_MODELS, null, prior, set);
-      found = correct(set, null, round === TRACK_ROUNDS ? tries : NO_OSD, learnt, TRACK_LEAST_LAST);
+      found = correct(set, null, round === TRACK_ROUNDS ? tries : NO_OSD, learnt, TRACK_LEAST_LAST, from);
     }
     return found;
   }
@@ -3040,26 +3067,29 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     return DB_PER_BEL*Math.log10(ratio > SNR_RATIO_MIN ? ratio : SNR_RATIO_FLOOR) - SNR_BANDWIDTH_DB;
   }
 
-  // The sets of soft bits: 0 is from 1 symbol, which is enough for strong signals. After those of the tracker the rest finds few more,
-  // so depth 2 leaves it out.
+  // The sets of soft bits: 0 is from 1 symbol, which is enough for strong signals, so with the tracker OSD is left out there. After those of
+  // the tracker the rest finds few more, so depth 2 leaves it out, and depth 3 only tries it if the tracker's promise much.
   const SETS_NORMAL = [0, 1, 2, 3], SETS_EXTRA = [0, TRACK_LLR], SETS_EXTRA_DEEP = [0, TRACK_LLR, 1, 2, 3];
+  const SETS_OTHER = SETS_EXTRA_DEEP.slice(2);
   const SETS_SHIFTED = [1, 2];               // a small change of frequency only matters over 2 or 3 symbols
 
   /** The error correction has found a codeword, in word: is it a message? Returns the signal, null if not, or TOO_WEAK if other
    * soft bits will not help. What only depth 3 or a second try finds is checked more strictly. So are free texts and the kinds of rareKind(),
-   * because random bits often are one. apriori: see aprioriMessages */
+   * because random bits often are one. apriori: see aprioriMessages. A weak signal that only the lower noise level lets through gets the
+   * mark extra, see decoder.js. */
   function accept(found, {freq, time, good}, apriori, second, noise, {depth, extraDeep, calls}) {
     const bits = word.slice(0, MSG_BITS);
     if (unpack(bits, calls, {learn: false}) === null) return null;
-    const tones = tonesOf(bits), snr = snrOf(tones, noise);
+    const tones = tonesOf(bits), snr = snrOf(tones, noise.printed);
     if (found.errors > TRACK_CHECK_ERRORS_RARE) {
       const {i3, n3} = messageType(bits), freeText = i3 === I3_N3 && (n3 === N3_FREE_TEXT || n3 === N3_TELEMETRY), rare = rareKind(bits);
       const [slack, share] = rare ? [-5, 0] : freeText ? [-0, 0] : [TRACK_CHECK_SLACK, TRACK_CHECK_SHARE];
       const check = rare || freeText || (found.errors > TRACK_CHECK_ERRORS && (extraDeep || second || depth === DEPTH_DEEP));
       if (check && !believable(tones, apriori && apriori.known, slack, share)) return null;
     }
-    if (good <= SYNC_WEAK && snr < SNR_MIN$1) return TOO_WEAK;
-    return {bits, tones, freq, time, snr: Math.max(snr, SNR_MIN$1), ...found, ap: apriori ? apriori.type : 0};
+    const extra = good <= SYNC_WEAK && snr < SNR_MIN$1;
+    if (extra && snrOf(tones, noise.least) < SNR_MIN$1) return TOO_WEAK;
+    return {extra, bits, tones, freq, time, snr: Math.max(snr, SNR_MIN$1), ...found, ap: apriori ? apriori.type : 0};
   }
 
   /** Noise of each tone relative to the mean, from the weakest of its powers: the signal is in it only now and then. */
@@ -3077,13 +3107,21 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     return calm.map(v => mean > 0 ? Math.max(v/mean, TRACK_UNEVEN_MIN) : 1);
   }
 
-  /** A signal is there, but it did not decode. Try again as if other stations were in the way: first with single tones that are
-   * hit by them, then with different noise in each tone. Returns the signal or null. */
-  function tryWithInterference(signal, noise, tries, context) {
-    for (const way of [{hit: true}, {uneven: unevenNoise()}]) {
+  // A signal that only the lower noise level lets through is kept here, but what else there is to try may find a better one.
+  let kept = null;
+  function take(result) {
+    if (!result || !result.extra) return result || null;
+    kept ??= result;
+    return null;
+  }
+
+  /** A signal is there, but it did not decode. Try again as if other stations were in the way: ways has {hit: true} for single tones that
+   * are hit by them and {uneven} for different noise in each tone. from: see correct. Returns the signal or null. */
+  function tryWithInterference(ways, signal, noise, tries, from, context) {
+    for (const way of ways) {
       prepare(tonePower, ampR$1, ampI$1, null, way);
       if (track(ALL_MODELS, null, null, tracked) < TRACK_ALL) continue;
-      const found = correctTracked(tries), result = found && accept(found, signal, null, true, noise, context);
+      const found = correctTracked(tries, from), result = take(found && accept(found, signal, null, true, noise, context));
       if (result) return result;
     }
     return null;
@@ -3092,13 +3130,14 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   const timeOf = start => Math.fround((start - 1)*Math.fround(1/DOWN_RATE));        // see subtractSignal
 
   /** A signal is there, but it did not decode. The best time and frequency for the sync symbols is not always the best for the
-   * others: another signal, noise or fading may have moved it. So try again a little beside it. re and im hold its band.
+   * others: another signal, noise or fading may have moved it. So try again a little beside it. re and im hold its band. from: see correct;
+   * only for the tries that depth 2 makes, too.
    * Returns the signal or null. */
-  function secondTry(spectrum, start, freq, noise, tries, context) {
+  function secondTry(spectrum, start, freq, noise, tries, from, context) {
     const {depth, extraDeep} = context, deep = depth === DEPTH_DEEP;
     const steps = extraDeep ? TRACK_TRY_STEPS : SECOND_TRY_STEPS, count = extraDeep ? TRACK_TRIES : SECOND_TRIES;
     let shift = 0;                           // of the band in re and im
-    for (const [later, higher] of deep ? steps : steps.slice(0, count)) {
+    for (const [i, [later, higher]] of (deep ? steps : steps.slice(0, count)).entries()) {
       const at = start + later, near = freq + higher*SECOND_TRY_HZ;
       if (higher !== shift) downsample(spectrum, near);
       shift = higher;
@@ -3108,13 +3147,13 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       if (extraDeep) {
         prepare(tonePower, ampR$1, ampI$1);
         if (track(ALL_MODELS, null, null, tracked) < TRACK_ALL) continue;
-        const found = correctTracked(tries), result = found && accept(found, signal, null, true, noise, context);
+        const found = correctTracked(tries, i < count ? from : 0), result = take(found && accept(found, signal, null, true, noise, context));
         if (result) return result;
         continue;
       }
       softBits();
       for (const set of higher ? SETS_SHIFTED : SETS_NORMAL) {
-        const found = correct(llr[set], null, OSD_ON_BITS), result = found && accept(found, signal, null, true, noise, context);
+        const found = correct(llr[set], null, OSD_ON_BITS), result = take(found && accept(found, signal, null, true, noise, context));
         if (result) return result;
       }
     }
@@ -3123,11 +3162,13 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   /** Decodes one candidate.
    *   spectrum: of the recording, {re, im}
-   *   freq, time: of the candidate; noise: see snrOf
+   *   freq, time: of the candidate; noise: power of the noise in a bin of the sync search, {printed: for the SNR, least: the lowest it may be}
+   *   again: the tracker of depth 2 has failed with it on the same data
    *   context: {depth, extraDeep, calls, apriori, qsoFreq}, apriori from aprioriMessages() or null
-   * Returns {bits, tones, freq, time, snr, errors, distance, ap}, or {failed}, where failed is
-   * FAILED_SYNC, FAILED or 0 (may succeed if tried again). */
-  function decodeCandidate(spectrum, freq, time, noise, context) {
+   * Returns {bits, tones, freq, time, snr, errors, distance, ap, extra, tried}, or {failed}, where failed is
+   * FAILED_SYNC, FAILED or 0 (may succeed if tried again). extra: only the methods that came last have found it, see decoder.js; tried is then
+   * what failed would be without them. */
+  function decodeCandidate(spectrum, {freq, time, noise, again: triedBefore = false}, context) {
     const {depth, extraDeep, apriori, qsoFreq} = context;
     downsample(spectrum, freq);
     const nominal = Math.round((time + NOMINAL_START)*DOWN_RATE);
@@ -3142,6 +3183,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     if (good <= SYNC_REJECT) return {failed: FAILED_SYNC};
     dataSymbols(start);
     softBits();
+    kept = null;
     let sets = SETS_NORMAL, tries = triesAt[depth];
     if (extraDeep) {
       const deep = depth === DEPTH_DEEP;
@@ -3153,20 +3195,35 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
         sets = [];                           // near the contact, known bits may still help
       }
     }
-    const signal = {freq, time: timeOf(start), good};
+    const signal = {freq, time: timeOf(start), good}, from = triedBefore && tries > TRACK_OSD_TRIES ? TRACK_OSD_TRIES : 0;     // these have failed
     for (const pass of [...sets, ...apriori ?? []]) {
+      if (extraDeep && SETS_OTHER.includes(pass) && firstHope < TRACK_LEAST_OTHERS) continue;
       const extra = typeof pass === 'object' ? pass : null;
       if (extra && extra.type >= AP_BOTH_CALLS && Math.abs(freq - qsoFreq) > AP_WIDTH) continue;
       const found = extra ? correct(extraDeep ? trackKnown(extra) : insertKnown(extra), extra.known, tries)
-        : pass === TRACK_LLR ? correctTracked(tries) : correct(llr[pass], null, tries);
+        : pass === TRACK_LLR ? correctTracked(tries, from) : correct(llr[pass], null, extraDeep && pass === 0 ? NO_OSD : tries);
       const result = found && accept(found, signal, extra, false, noise, context);
       if (result === TOO_WEAK) return {failed: 0};
       if (result) return result;
     }
     // the tracker has told that there is a signal; without it, enough sync symbols have to be right
     const again = depth !== DEPTH_FAST && (extraDeep ? sets.length > 0 : good >= SYNC_SECOND_TRY);
-    return (again && ((extraDeep && tryWithInterference(signal, noise, tries, context)) || secondTry(spectrum, start, freq, noise, tries, context)))
-      || {failed: apriori ? 0 : FAILED};
+    const tried = apriori ? 0 : FAILED;
+    if (!again) return {failed: tried};
+    let uneven = null;
+    if (extraDeep) {
+      uneven = unevenNoise();
+      const result = tryWithInterference([{hit: true}, {uneven}], signal, noise, tries, from, context);
+      if (result) return result;
+      savedPower.set(tonePower); savedR.set(ampR$1); savedI.set(ampI$1);
+    }
+    const result = secondTry(spectrum, start, freq, noise, tries, from, context);
+    if (result) return result;
+    if (extraDeep && !kept) {
+      tonePower.set(savedPower); ampR$1.set(savedR); ampI$1.set(savedI);       // as it was before the second tries
+      kept = tryWithInterference([{hit: true, uneven}], signal, noise, tries, from, context) ?? kept;
+    }
+    return kept ? {...kept, extra: true, tried} : {failed: tried};
   }
 
   // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
@@ -3176,7 +3233,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   // Between passes only the signals just decoded are subtracted. Most candidates are far from
   // them in frequency, so the next pass would demodulate the same data and fail in the same
   // way. A candidate that failed is skipped if the changes since then, within the band it is
-  // demodulated from, add up to less than 1e-8 of the energy of that band.
+  // demodulated from, add up to less than 1e-8 of the energy of that band. Beyond depth 2 every stage subtracts all signals anew and
+  // in another way, which changes every band a little, so there the limit is higher.
 
   const HALF = BAND_FFT/2;
 
@@ -3185,6 +3243,9 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     #turnR = new Float64Array(BAND_MAX_BIN); #turnI = new Float64Array(BAND_MAX_BIN);
     #energy; #changes; #failures;
     #low = 0; #high = 0;                     // bins
+
+    /** the limit of this stage */
+    reuse = REUSE_CHANGE;
 
     constructor() {
       this.spectrum = {re: new Float64Array(BAND_MAX_BIN), im: new Float64Array(BAND_MAX_BIN)};
@@ -3253,7 +3314,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
         if (failure.how !== FAILED_SYNC && (apriori || failure.method !== method)) return false;
         let moved = 0;                       // amplitudes add up at worst
         for (const change of this.#changes.slice(failure.pass + 1)) moved += Math.sqrt(change[high] - change[low]);
-        return moved*moved <= REUSE_CHANGE*(this.#energy[high] - this.#energy[low]);
+        return moved*moved <= this.reuse*(this.#energy[high] - this.#energy[low]);
       });
     }
   }
@@ -3265,8 +3326,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   //                         {id, first, list}           some of them, the first one is number first
   // It answers the second:  {id, first, results}
 
-  /** list: {freq, time, noise} of each candidate, see decodeCandidate */
-  const decodeCandidates = (spectrum, list, context) => list.map(({freq, time, noise}) => decodeCandidate(spectrum, freq, time, noise, context));
+  /** list: the candidates, see decodeCandidate */
+  const decodeCandidates = (spectrum, list, context) => list.map(candidate => decodeCandidate(spectrum, candidate, context));
 
   /** Makes this worker a helper of a ParallelDecoder. port: self in a browser, parentPort in Node.js */
   function startHelper(port) {
@@ -3280,7 +3341,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
 
   // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
   // baseline.js -- the noise level at each frequency: a smooth curve through the quietest
-  // bins of the spectrum.
+  // bins of the spectrum. It cannot follow the edges of a receiver's filter, where it is much too high or too low, so there is a second one:
+  // the mean of the quietest bins in the middle of each part of the band, and straight lines between.
 
   /** The curve of BASE_TERMS terms that lies closest to the points (x[i], y[i]) by least
    * squares, at first, first + 1, ... (count values).
@@ -3331,23 +3393,30 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     return values.slice().sort()[Math.min(Math.max(rank, 1), values.length) - 1];
   }
 
-  /** noise level in dB of the bins low ... high of a power spectrum; power[0] is bin 1 */
+  /** noise level in dB of the bins low ... high of a power spectrum, as {curve, parts}; power[0] is bin 1 */
   function noiseBaseline(power, low, high) {
     const db = new Float32Array(high - low + 1);
     for (let i = 0; i < db.length; i++) db[i] = DB_PER_BEL*Math.log10(power[low + i - 1]);
-    const length = Math.floor(db.length/BASE_SEGMENTS), x = [], y = [];
+    const length = Math.floor(db.length/BASE_SEGMENTS), x = [], y = [], levels = [];
     for (let s = 0; s < BASE_SEGMENTS; s++) {
       const segment = db.subarray(s*length, (s + 1)*length), level = percentile(segment, BASE_PERCENTILE);
-      for (let i = 0; i < length && x.length < BASE_POINTS; i++) {
-        if (segment[i] <= level) {
-          x.push(s*length + i);
-          y.push(segment[i]);
-        }
+      let sum = 0, quiet = 0;
+      for (let i = 0; i < length; i++) {
+        if (!(segment[i] <= level)) continue;
+        sum += segment[i]; quiet++;
+        if (x.length === BASE_POINTS) continue;
+        x.push(s*length + i);
+        y.push(segment[i]);
       }
+      levels.push(quiet ? sum/quiet : level);
     }
     const middle = db.length >> 1;
     const curve = fitCurve(x.map(v => v - middle), y, -middle, db.length);
-    return curve.map(v => v + BASE_RAISE_DB);
+    const parts = curve.map((_, i) => {
+      const at = length ? Math.min(Math.max(i/length - 0.5, 0), BASE_SEGMENTS - 1) : 0, s = Math.min(Math.floor(at), BASE_SEGMENTS - 2);
+      return levels[s] + (at - s)*(levels[s + 1] - levels[s]) + BASE_RAISE_DB;
+    });
+    return {curve: curve.map(v => v + BASE_RAISE_DB), parts};
   }
 
   // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
@@ -3383,7 +3452,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       for (let i = 0; i < SPEC_FFT$1; i++) this.#window[i] *= 2*SYMBOL_SAMPLES$1/WINDOW_SCALE/sum;
     }
 
-    /** noise level in dB of the bins low ... high; audio starts at audio[at] */
+    /** noise level in dB of the bins low ... high, see noiseBaseline; audio starts at audio[at] */
     baseline(audio, at, low, high) {
       const sum = new Float64Array(SPEC_BINS$1), line = this.#line;
       for (let j = 0; j < BASE_SPECTRA; j++) {
@@ -3491,12 +3560,13 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   // window sums (of y, y cos and y sin, y = x c*), and each comes from sums over blocks of 16
   // samples as the difference of two running totals.
   //
-  // The last stage of extraDeep uses a longer window. It follows a changing amplitude less well, but leaves alone what a second
-  // station only a few Hz away adds to it.
+  // The second stage of extraDeep uses a longer window. It follows a changing amplitude less well, but leaves alone what a second
+  // station only a few Hz away adds to it. subtractTogether, for the last stage, does better: it finds the amplitudes of stations that
+  // overlap together.
 
   // Constants of this file are faster than imported ones, which V8 reads from memory each time.
   const {BAND_ABOVE, BAND_BELOW, BAUD, ERF_FRACTIONS, ERF_PRECISION, ERF_SERIES_END, FILTER_LEN, FILTER_LEN_LONG, GFSK_BT, PHASE_BLOCK, PULSE_FLAT,
-    RAMP_FRACTION, SAMPLE_RATE, SIGNAL_SAMPLES, SLOT_SAMPLES, SUB_BLOCK, SUB_BLOCKS, SYMBOLS, SYMBOL_SAMPLES, TONES, TRIALS, TRIAL_FFT,
+    RAMP_FRACTION, SAMPLE_RATE, SIGNAL_SAMPLES, SLOT_SAMPLES, SUB_BLOCK, SUB_BLOCKS, SYMBOLS, SYMBOL_SAMPLES, TOGETHER_BLOCKS, TOGETHER_DAMP, TOGETHER_LEAST, TOGETHER_NEAR, TOGETHER_ROUNDS, TONES, TRIALS, TRIAL_FFT,
     TRIAL_STEP, TWO_PI, ZOOM, ZOOM_ORDER} = C;
 
   /** error function */
@@ -3773,6 +3843,117 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     return at;
   }
 
+  // ---- all signals at once -------------------------------------------------------------------
+  //
+  // With F the low-pass filter, F(x c_k*) is the amplitude a_k of signal k, but where signal l overlaps it that also has the
+  // share a_l F(c_l c_k*) of the other one, which is known but for a_l:
+  //
+  //     F(x c_k*) = a_k + sum over l of a_l G_kl,     G_kl = F(c_l c_k*)
+  //
+  // At every point of time these are as many equations as unknown amplitudes. They are solved in rounds: each amplitude from the
+  // newest values of the others (Gauss-Seidel). G is smooth and the phases of the signals differ slowly, so for G one sample of c in each
+  // block is enough, and one point in TOGETHER_BLOCKS blocks.
+
+  const SLOT_BLOCKS = SLOT_SAMPLES/SUB_BLOCK, POINT_SAMPLES = TOGETHER_BLOCKS*SUB_BLOCK, POINTS = Math.floor(SLOT_SAMPLES/POINT_SAMPLES) + 2;
+
+  /** F(y) at the points, from y in the middle of the blocks from ... to - 1 of the recording; it is 0 in the others */
+  function windowSums(yr, yi, from, to, outR, outI) {
+    const {blocks, turnC, turnS} = normalFilter, half = blocks/2, hc = Math.cos(Math.PI/blocks), hs = Math.sin(Math.PI/blocks);
+    let w0 = 0, w1 = 0, w2 = 0, w3 = 0, w4 = 0, w5 = 0;                    // sums of y, y cos, y sin over the blocks low ... high - 1
+    for (let p = 0, at = 0, low = from, high = from; p < POINTS; p++, at += TOGETHER_BLOCKS) {
+      const end = Math.min(at + half, to), start = Math.max(at - half, from);
+      for (; high < end; high++) {
+        const c = turnC[high % blocks], s = turnS[high % blocks], r = yr[high], q = yi[high];
+        w0 += r; w1 += q; w2 += r*c; w3 += q*c; w4 += r*s; w5 += q*s;
+      }
+      for (; low < start && low < high; low++) {
+        const c = turnC[low % blocks], s = turnS[low % blocks], r = yr[low], q = yi[low];
+        w0 -= r; w1 -= q; w2 -= r*c; w3 -= q*c; w4 -= r*s; w5 -= q*s;
+      }
+      if (low >= high) w0 = w1 = w2 = w3 = w4 = w5 = 0;
+      // seen from the edge of the block, half a block before its middle
+      const c0 = turnC[at % blocks], s0 = turnS[at % blocks], c = c0*hc + s0*hs, s = s0*hc - c0*hs;
+      outR[p] = (w0 + w2*c + w4*s)/blocks;
+      outI[p] = (w1 + w3*c + w5*s)/blocks;
+    }
+  }
+
+  /** Removes signals from audio[first ... last - 1], which has all of them. Each one has its tones, freq and start, see subtractSignal. */
+  function subtractTogether(audio, first, last, signals) {
+    const floats = size => new Float32Array(size), yr = floats(SLOT_BLOCKS), yi = floats(SLOT_BLOCKS), filled = floats(POINTS), nothing = floats(POINTS);
+    const near = (a, b) => a !== b && Math.abs(a.freq - b.freq) < TOGETHER_NEAR;
+    const stations = signals.map(signal => {
+      const at = signal.start - first, blockOf = sample => Math.min(Math.max(Math.ceil((sample - SUB_BLOCK/2)/SUB_BLOCK), 0), SLOT_BLOCKS);
+      const station = {signal, freq: signal.freq, others: [], overlaps: signals.some(s => near(s, signal)), from: blockOf(at), to: blockOf(at + SIGNAL_SAMPLES)};
+      makePhasor(signal.tones, signal.freq);
+      amplitude(audio, signal.start, normalFilter);
+      station.ampR = Float64Array.from(ampR); station.ampI = Float64Array.from(ampI);     // at its own block edges
+      if (!station.overlaps) return station;
+      const cr = station.cr = floats(SLOT_BLOCKS), ci = station.ci = floats(SLOT_BLOCKS);         // one sample of c for each block of the recording
+      yi.fill(0);
+      for (let b = station.from; b < station.to; b++) {
+        const i = b*SUB_BLOCK + SUB_BLOCK/2 - at;
+        cr[b] = phasorR[i]; ci[b] = phasorI[i];
+        yr[b] = cr[b]*cr[b] + ci[b]*ci[b];
+      }
+      windowSums(yr, yi, station.from, station.to, filled, nothing);
+      // at the points: 1/F(|c|^2), or 0 where the signal is not, F(x c*) and the amplitude
+      const share = station.share = floats(POINTS), mr = station.mr = floats(POINTS), mi = station.mi = floats(POINTS);
+      station.zr = floats(POINTS); station.zi = floats(POINTS);
+      for (let p = 0; p < POINTS; p++) {
+        const u = (p*POINT_SAMPLES - at)/SUB_BLOCK, q = Math.floor(u), v = u - q;
+        if (q < 0 || q >= SUB_BLOCKS || !(filled[p] > TOGETHER_LEAST)) continue;
+        share[p] = 1/filled[p];
+        mr[p] = ampR[q] + v*(ampR[q + 1] - ampR[q]);
+        mi[p] = ampI[q] + v*(ampI[q + 1] - ampI[q]);
+      }
+      return station;
+    });
+    stations.forEach((a, k) => {
+      for (const b of stations.slice(k + 1)) {
+        if (!near(a, b)) continue;
+        const from = Math.max(a.from, b.from), to = Math.max(Math.min(a.to, b.to), from), gr = floats(POINTS), gi = floats(POINTS);
+        for (let i = from; i < to; i++) {
+          yr[i] = b.cr[i]*a.cr[i] + b.ci[i]*a.ci[i];
+          yi[i] = b.ci[i]*a.cr[i] - b.cr[i]*a.ci[i];
+        }
+        windowSums(yr, yi, from, to, gr, gi);
+        a.others.push({other: b, gr, gi});
+        b.others.push({other: a, gr, gi: gi.map(v => -v)});             // G_lk is the conjugate of G_kl
+      }
+    });
+    const together = stations.filter(s => s.overlaps), sumR = floats(POINTS), sumI = floats(POINTS);
+    for (let round = 0; round < TOGETHER_ROUNDS; round++) {
+      for (const {others, share, mr, mi, zr, zi} of together) {
+        sumR.fill(0); sumI.fill(0);
+        for (const {other, gr, gi} of others) addShare(gr, gi, other.zr, other.zi, sumR, sumI);
+        for (let p = 0; p < POINTS; p++) {
+          zr[p] = (mr[p] - share[p]*sumR[p])/(1 + TOGETHER_DAMP);
+          zi[p] = (mi[p] - share[p]*sumI[p])/(1 + TOGETHER_DAMP);
+        }
+      }
+    }
+    for (const s of stations) {
+      const {signal, overlaps, mr, mi, zr, zi} = s;
+      ampR.set(s.ampR); ampI.set(s.ampI);
+      for (let q = 0, t = signal.start - first; overlaps && q <= SUB_BLOCKS; q++, t += SUB_BLOCK) {      // what the others have changed
+        if (t < 0 || t >= SLOT_SAMPLES) continue;
+        const p = Math.floor(t/POINT_SAMPLES), v = t/POINT_SAMPLES - p, r = zr[p] - mr[p], i = zi[p] - mi[p];
+        ampR[q] += r + v*(zr[p + 1] - mr[p + 1] - r);
+        ampI[q] += i + v*(zi[p + 1] - mi[p + 1] - i);
+      }
+      makePhasor(signal.tones, signal.freq);
+      removeFrom(audio, signal.start, audio, signal.start, first, last);
+    }
+  }
+  /** the share of another signal at each point */
+  function addShare(gr, gi, zr, zi, sumR, sumI) {
+    for (let p = 0; p < POINTS; p++) {
+      sumR[p] += gr[p]*zr[p] - gi[p]*zi[p];
+      sumI[p] += gr[p]*zi[p] + gi[p]*zr[p];
+    }
+  }
+
   // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
   // decoder.js -- decode one recording of 15 s.
   //
@@ -3783,8 +3964,12 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
   // of fresh audio, with the corrected time refinement, and depth 3 or the channel tracker
   // (extraDeep) looks at what is left. With the tracker it then runs once more, with a longer filter for
   // the subtraction, which leaves more of the stations that are almost on top of another one. At depth 3
-  // a last stage looks at what is still left without the tracker, for the few messages that only depth 3
-  // finds. These stages only add messages, so nothing that depth 2 decodes can be lost.
+  // the next stage looks at what is still left without the tracker, for the few messages that only depth 3
+  // finds. Before the last stage of extraDeep the amplitudes of all stations that overlap are found together, and the
+  // tracker looks once more. These stages only add messages, so nothing that the ones before have decoded can be lost.
+  //
+  // Every signal that is subtracted changes a little what is found after it, and now and then a message gets lost by that. So the
+  // finds of the methods that were added last (extra, see candidate.js) wait for the last stage of extraDeep.
 
   // A signal can start before the recording or run past its end, so there are zeros around it.
   const FIRST = 27000, LAST = FIRST + SLOT_SAMPLES$1, AUDIO = LAST + 10000;
@@ -3821,7 +4006,8 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     #band = new Band();
     #samples; #options; #apriori;
     #audio;                                  // of the stage
-    #signals; #messages;        // what was found so far
+    #signals; #messages;                     // what was found so far
+    #extras;                                 // finds that wait for the last stage
 
     /** calls: a table of callsigns to use instead of a new one */
     constructor(calls = new Callsigns()) {
@@ -3851,9 +4037,11 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       this.#apriori = apriori ? aprioriMessages(this.#options) : null;
       this.#messages = [];
       this.#signals = [];
+      this.#extras = [];
       this.sync = null;
       this.#audio = toAudio(samples);
       this.#band.reset();
+      this.#band.reuse = REUSE_CHANGE;
       if (depth === DEPTH_FAST) yield* this.#passes(PASSES_FAST, SYNCMIN_NORMAL, this.#apriori, 0);
       else {
         yield* this.#passes(PASSES_FULL, SYNCMIN_EARLY, null, 0);
@@ -3861,9 +4049,10 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
         if (extraDeep || depth === DEPTH_DEEP || refineFix) yield* this.#oneMoreStage({tracker: extraDeep});
         if (extraDeep) yield* this.#oneMoreStage({tracker: true, long: true});
         if (extraDeep && depth === DEPTH_DEEP) yield* this.#oneMoreStage();
+        if (extraDeep) yield* this.#lastStage();
       }
       const messages = this.#withoutDoubles();
-      this.#samples = this.#audio = this.#signals = null;
+      this.#samples = this.#audio = this.#signals = this.#extras = null;
       return messages;
     }
 
@@ -3882,13 +4071,31 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
     *#oneMoreStage({tracker = false, long = false} = {}) {
       const {depth} = this.#options;
       this.#audio = toAudio(this.#samples);
+      this.#band.reuse = REUSE_CHANGE_DEEP;
       for (const s of this.#signals) s.start = subtractSignal(this.#audio, FIRST, LAST, s, {refine: true, fix: true, start: s.start ?? null, long});
       yield* this.#passes(PASSES_FULL, tracker ? SYNCMIN_TRACK : depth === DEPTH_DEEP ? SYNCMIN_DEEP : SYNCMIN_NORMAL, this.#apriori, 0, {beyond: true, tracker, long});
     }
 
+    /** the tracker once more, after a cleaner subtraction of the stations that overlap */
+    *#lastStage() {
+      const signals = this.#signals;
+      for (const signal of this.#extras) {   // now they take part, too
+        if (signals.length < MAX_DECODES && !signals.some(s => sameTones(s, signal) || s.message === signal.message)) this.#keep(signal, true);
+      }
+      if (signals.some(s => s.start === undefined)) {
+        const audio = toAudio(this.#samples);
+        for (const s of signals) s.start = subtractSignal(audio, FIRST, LAST, s, {refine: true, fix: true, start: s.start ?? null});
+      }
+      this.#audio = toAudio(this.#samples);
+      this.#band.reuse = REUSE_CHANGE_LAST;
+      subtractTogether(this.#audio, FIRST, LAST, signals.filter(s => s.start !== null));
+      yield* this.#passes(PASSES_FULL, SYNCMIN_TRACK, this.#apriori, 0, {beyond: true, tracker: true, last: true});
+    }
+
     /** Decodes and subtracts the signals in the audio. before: how many of the signals were
-     * already known at the start. beyond: this is a stage that goes beyond depth 2, tracker: with the tracker; long: see there. */
-    *#passes(count, threshold, apriori, before, {beyond = false, tracker: extraDeep = false, long = false} = {}) {
+     * already known at the start. beyond: this is a stage that goes beyond depth 2, tracker: with the tracker; long: see there;
+     * last: this is the last stage of extraDeep. */
+    *#passes(count, threshold, apriori, before, {beyond = false, tracker: extraDeep = false, long = false, last = false} = {}) {
       const {low, high, qsoFreq} = this.#options;
       const depth = beyond ? this.#options.depth : Math.min(this.#options.depth, DEPTH_NORMAL), band = this.#band, audio = this.#audio, signals = this.#signals;
       const lowBin = Math.max(Math.round(low/SPEC_DF$1), 1), highBin = Math.round(high/SPEC_DF$1);
@@ -3899,41 +4106,56 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
       for (let pass = 1; pass <= count; pass++) {
         if (pass > 1 && mine.size === foundBefore) break;    // nothing new was subtracted
         if (pass > 1) foundBefore = mine.size;
-        const passDepth = pass === 1 && extraDeep && depth === DEPTH_DEEP ? DEPTH_NORMAL : depth, method = `${passDepth} ${extraDeep}`;
+        const passDepth = pass === 1 && extraDeep && depth === DEPTH_DEEP ? DEPTH_NORMAL : depth, method = `${passDepth} ${extraDeep}`, triedBefore = extraDeep && passDepth === DEPTH_DEEP;
         if (band.passes >= MAX_PASSES) band.reset();
         band.update(audio, FIRST, low, high);
-        const noise = this.#search.baseline(audio, FIRST, lowBin, highBin);
+        const {curve, parts} = this.#search.baseline(audio, FIRST, lowBin, highBin);
+        const power = (level, freq) => DB_PER_BEL**((level[Math.round(freq/SPEC_DF$1) - lowBin] - BASE_REF_DB)/DB_PER_BEL);
+        const noiseAt = freq => { const printed = power(curve, freq); return {printed, least: beyond && this.#options.extraDeep ? Math.min(printed, power(parts, freq)) : printed}; };
         const {candidates, match} = this.#search.candidates(audio, FIRST, lowBin, highBin, threshold, qsoFreq);
         this.sync ??= {match, low: lowBin, threshold};
 
         // All candidates of a pass see the same audio. Their results are used afterwards.
         const tried = candidates.filter(candidate => !band.wouldFail(candidate, method, apriori !== null));
-        const list = tried.map(({freq, time}) => ({freq, time, noise: DB_PER_BEL**((noise[Math.round(freq/SPEC_DF$1) - lowBin] - BASE_REF_DB)/DB_PER_BEL)}));
+        const list = tried.map(({freq, time}) => ({freq, time, noise: noiseAt(freq),
+          again: triedBefore && band.wouldFail({freq, time}, `${DEPTH_NORMAL} true`, apriori !== null)}));
         const results = yield {spectrum: band.spectrum, list, context: {depth: passDepth, extraDeep, calls: this.calls, apriori, qsoFreq}}, found = [];
         results.forEach((result, i) => {
           if (result.failed === undefined) found.push({...result, sync: tried[i].sync});
-          else if (result.failed) band.recordFailure(tried[i], method, result.failed);
+          const failed = result.failed ?? result.tried;
+          if (failed) band.recordFailure(tried[i], method, failed);
         });
         for (const signal of found) {
-          this.#add(signal, mine, beyond, extraDeep);
-          subtractSignal(audio, FIRST, LAST, signal, {long});
+          if (this.#add(signal, mine, beyond, extraDeep, last)) subtractSignal(audio, FIRST, LAST, signal, {long});
         }
       }
     }
 
-    /** keeps a decoded signal if its message is new */
-    #add(signal, mine, beyond, extraDeep) {
+    /** Keeps a decoded signal if its message is new. Returns false if it is not to be subtracted now. */
+    #add(signal, mine, beyond, extraDeep, last) {
       const signals = this.#signals;
       signal.message = unpack(signal.bits, this.calls, {myCall: this.#options.myCall, hisCall: this.#options.hisCall});
       // in the last stage a <...> may read differently, so compare the message bits (tones) too
-      for (const s of signals) {
+      const known = signals.find(s => {
         const same = beyond && sameTones(s, signal);
         if (same) s.message = signal.message;            // the newer text may know the callsign
-        if (same || s.message === signal.message) { mine.add(s); return; }
+        return same || s.message === signal.message;
+      });
+      if (signal.extra && !last) {
+        if (!known && !this.#extras.some(s => sameTones(s, signal))) this.#extras.push(signal);
+        return false;
       }
-      if (signals.length >= MAX_DECODES) return;
-      signals.push(signal);
-      mine.add(signal);
+      if (known) mine.add(known);
+      else if (signals.length < MAX_DECODES) {
+        this.#keep(signal, extraDeep);
+        mine.add(signal);
+      }
+      return true;
+    }
+
+    /** a new signal, and what is printed about it */
+    #keep(signal, extraDeep) {
+      this.#signals.push(signal);
       this.#messages.push({
         message: signal.message, snr: Math.round(signal.snr), dt: Math.fround(signal.time - NOMINAL_START), freq: signal.freq,
         sync: signal.sync, quality: 1 - (signal.errors + signal.distance)/QUAL_SCALE, ap: signal.ap,

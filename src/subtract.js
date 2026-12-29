@@ -11,14 +11,15 @@
 // window sums (of y, y cos and y sin, y = x c*), and each comes from sums over blocks of 16
 // samples as the difference of two running totals.
 //
-// The last stage of extraDeep uses a longer window. It follows a changing amplitude less well, but leaves alone what a second
-// station only a few Hz away adds to it.
+// The second stage of extraDeep uses a longer window. It follows a changing amplitude less well, but leaves alone what a second
+// station only a few Hz away adds to it. subtractTogether, for the last stage, does better: it finds the amplitudes of stations that
+// overlap together.
 import * as C from './constants.js';
 import {FFT} from './fft.js';
 
 // Constants of this file are faster than imported ones, which V8 reads from memory each time.
 const {BAND_ABOVE, BAND_BELOW, BAUD, ERF_FRACTIONS, ERF_PRECISION, ERF_SERIES_END, FILTER_LEN, FILTER_LEN_LONG, GFSK_BT, PHASE_BLOCK, PULSE_FLAT,
-  RAMP_FRACTION, SAMPLE_RATE, SIGNAL_SAMPLES, SLOT_SAMPLES, SUB_BLOCK, SUB_BLOCKS, SYMBOLS, SYMBOL_SAMPLES, TONES, TRIALS, TRIAL_FFT,
+  RAMP_FRACTION, SAMPLE_RATE, SIGNAL_SAMPLES, SLOT_SAMPLES, SUB_BLOCK, SUB_BLOCKS, SYMBOLS, SYMBOL_SAMPLES, TOGETHER_BLOCKS, TOGETHER_DAMP, TOGETHER_LEAST, TOGETHER_NEAR, TOGETHER_ROUNDS, TONES, TRIALS, TRIAL_FFT,
   TRIAL_STEP, TWO_PI, ZOOM, ZOOM_ORDER} = C;
 
 /** error function */
@@ -293,4 +294,115 @@ export function subtractSignal(audio, first, last, {tones, freq, time}, {refine 
   amplitude(audio, at, long ? longFilter : normalFilter);
   removeFrom(audio, at, audio, at, first, last);
   return at;
+}
+
+// ---- all signals at once -------------------------------------------------------------------
+//
+// With F the low-pass filter, F(x c_k*) is the amplitude a_k of signal k, but where signal l overlaps it that also has the
+// share a_l F(c_l c_k*) of the other one, which is known but for a_l:
+//
+//     F(x c_k*) = a_k + sum over l of a_l G_kl,     G_kl = F(c_l c_k*)
+//
+// At every point of time these are as many equations as unknown amplitudes. They are solved in rounds: each amplitude from the
+// newest values of the others (Gauss-Seidel). G is smooth and the phases of the signals differ slowly, so for G one sample of c in each
+// block is enough, and one point in TOGETHER_BLOCKS blocks.
+
+const SLOT_BLOCKS = SLOT_SAMPLES/SUB_BLOCK, POINT_SAMPLES = TOGETHER_BLOCKS*SUB_BLOCK, POINTS = Math.floor(SLOT_SAMPLES/POINT_SAMPLES) + 2;
+
+/** F(y) at the points, from y in the middle of the blocks from ... to - 1 of the recording; it is 0 in the others */
+function windowSums(yr, yi, from, to, outR, outI) {
+  const {blocks, turnC, turnS} = normalFilter, half = blocks/2, hc = Math.cos(Math.PI/blocks), hs = Math.sin(Math.PI/blocks);
+  let w0 = 0, w1 = 0, w2 = 0, w3 = 0, w4 = 0, w5 = 0;                    // sums of y, y cos, y sin over the blocks low ... high - 1
+  for (let p = 0, at = 0, low = from, high = from; p < POINTS; p++, at += TOGETHER_BLOCKS) {
+    const end = Math.min(at + half, to), start = Math.max(at - half, from);
+    for (; high < end; high++) {
+      const c = turnC[high % blocks], s = turnS[high % blocks], r = yr[high], q = yi[high];
+      w0 += r; w1 += q; w2 += r*c; w3 += q*c; w4 += r*s; w5 += q*s;
+    }
+    for (; low < start && low < high; low++) {
+      const c = turnC[low % blocks], s = turnS[low % blocks], r = yr[low], q = yi[low];
+      w0 -= r; w1 -= q; w2 -= r*c; w3 -= q*c; w4 -= r*s; w5 -= q*s;
+    }
+    if (low >= high) w0 = w1 = w2 = w3 = w4 = w5 = 0;
+    // seen from the edge of the block, half a block before its middle
+    const c0 = turnC[at % blocks], s0 = turnS[at % blocks], c = c0*hc + s0*hs, s = s0*hc - c0*hs;
+    outR[p] = (w0 + w2*c + w4*s)/blocks;
+    outI[p] = (w1 + w3*c + w5*s)/blocks;
+  }
+}
+
+/** Removes signals from audio[first ... last - 1], which has all of them. Each one has its tones, freq and start, see subtractSignal. */
+export function subtractTogether(audio, first, last, signals) {
+  const floats = size => new Float32Array(size), yr = floats(SLOT_BLOCKS), yi = floats(SLOT_BLOCKS), filled = floats(POINTS), nothing = floats(POINTS);
+  const near = (a, b) => a !== b && Math.abs(a.freq - b.freq) < TOGETHER_NEAR;
+  const stations = signals.map(signal => {
+    const at = signal.start - first, blockOf = sample => Math.min(Math.max(Math.ceil((sample - SUB_BLOCK/2)/SUB_BLOCK), 0), SLOT_BLOCKS);
+    const station = {signal, freq: signal.freq, others: [], overlaps: signals.some(s => near(s, signal)), from: blockOf(at), to: blockOf(at + SIGNAL_SAMPLES)};
+    makePhasor(signal.tones, signal.freq);
+    amplitude(audio, signal.start, normalFilter);
+    station.ampR = Float64Array.from(ampR); station.ampI = Float64Array.from(ampI);     // at its own block edges
+    if (!station.overlaps) return station;
+    const cr = station.cr = floats(SLOT_BLOCKS), ci = station.ci = floats(SLOT_BLOCKS);         // one sample of c for each block of the recording
+    yi.fill(0);
+    for (let b = station.from; b < station.to; b++) {
+      const i = b*SUB_BLOCK + SUB_BLOCK/2 - at;
+      cr[b] = phasorR[i]; ci[b] = phasorI[i];
+      yr[b] = cr[b]*cr[b] + ci[b]*ci[b];
+    }
+    windowSums(yr, yi, station.from, station.to, filled, nothing);
+    // at the points: 1/F(|c|^2), or 0 where the signal is not, F(x c*) and the amplitude
+    const share = station.share = floats(POINTS), mr = station.mr = floats(POINTS), mi = station.mi = floats(POINTS);
+    station.zr = floats(POINTS); station.zi = floats(POINTS);
+    for (let p = 0; p < POINTS; p++) {
+      const u = (p*POINT_SAMPLES - at)/SUB_BLOCK, q = Math.floor(u), v = u - q;
+      if (q < 0 || q >= SUB_BLOCKS || !(filled[p] > TOGETHER_LEAST)) continue;
+      share[p] = 1/filled[p];
+      mr[p] = ampR[q] + v*(ampR[q + 1] - ampR[q]);
+      mi[p] = ampI[q] + v*(ampI[q + 1] - ampI[q]);
+    }
+    return station;
+  });
+  stations.forEach((a, k) => {
+    for (const b of stations.slice(k + 1)) {
+      if (!near(a, b)) continue;
+      const from = Math.max(a.from, b.from), to = Math.max(Math.min(a.to, b.to), from), gr = floats(POINTS), gi = floats(POINTS);
+      for (let i = from; i < to; i++) {
+        yr[i] = b.cr[i]*a.cr[i] + b.ci[i]*a.ci[i];
+        yi[i] = b.ci[i]*a.cr[i] - b.cr[i]*a.ci[i];
+      }
+      windowSums(yr, yi, from, to, gr, gi);
+      a.others.push({other: b, gr, gi});
+      b.others.push({other: a, gr, gi: gi.map(v => -v)});             // G_lk is the conjugate of G_kl
+    }
+  });
+  const together = stations.filter(s => s.overlaps), sumR = floats(POINTS), sumI = floats(POINTS);
+  for (let round = 0; round < TOGETHER_ROUNDS; round++) {
+    for (const {others, share, mr, mi, zr, zi} of together) {
+      sumR.fill(0); sumI.fill(0);
+      for (const {other, gr, gi} of others) addShare(gr, gi, other.zr, other.zi, sumR, sumI);
+      for (let p = 0; p < POINTS; p++) {
+        zr[p] = (mr[p] - share[p]*sumR[p])/(1 + TOGETHER_DAMP);
+        zi[p] = (mi[p] - share[p]*sumI[p])/(1 + TOGETHER_DAMP);
+      }
+    }
+  }
+  for (const s of stations) {
+    const {signal, overlaps, mr, mi, zr, zi} = s;
+    ampR.set(s.ampR); ampI.set(s.ampI);
+    for (let q = 0, t = signal.start - first; overlaps && q <= SUB_BLOCKS; q++, t += SUB_BLOCK) {      // what the others have changed
+      if (t < 0 || t >= SLOT_SAMPLES) continue;
+      const p = Math.floor(t/POINT_SAMPLES), v = t/POINT_SAMPLES - p, r = zr[p] - mr[p], i = zi[p] - mi[p];
+      ampR[q] += r + v*(zr[p + 1] - mr[p + 1] - r);
+      ampI[q] += i + v*(zi[p + 1] - mi[p + 1] - i);
+    }
+    makePhasor(signal.tones, signal.freq);
+    removeFrom(audio, signal.start, audio, signal.start, first, last);
+  }
+}
+/** the share of another signal at each point */
+function addShare(gr, gi, zr, zi, sumR, sumI) {
+  for (let p = 0; p < POINTS; p++) {
+    sumR[p] += gr[p]*zr[p] - gi[p]*zi[p];
+    sumI[p] += gr[p]*zi[p] + gi[p]*zr[p];
+  }
 }

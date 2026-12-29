@@ -7,8 +7,8 @@
 import {Callsigns} from './callsigns.js';
 import {decodeCandidate} from './candidate.js';
 
-/** list: {freq, time, noise} of each candidate, see decodeCandidate */
-export const decodeCandidates = (spectrum, list, context) => list.map(({freq, time, noise}) => decodeCandidate(spectrum, freq, time, noise, context));
+/** list: the candidates, see decodeCandidate */
+export const decodeCandidates = (spectrum, list, context) => list.map(candidate => decodeCandidate(spectrum, candidate, context));
 
 /** Makes this worker a helper of a ParallelDecoder. port: self in a browser, parentPort in Node.js */
 export function startHelper(port) {

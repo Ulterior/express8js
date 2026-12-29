@@ -77,7 +77,12 @@ export const RESAMPLE_BETA = 8;           // of the Kaiser window
 export const FILTER_LEN = 4000;            // length of the low-pass filter
 export const SUB_BLOCK = 16;               // its output is computed every 16th sample
 export const SUB_BLOCKS = SIGNAL_SAMPLES/SUB_BLOCK;
-export const FILTER_LEN_LONG = 9600;       // the same in the last stage of extraDeep
+export const FILTER_LEN_LONG = 9600;       // the same in the second stage of extraDeep
+export const TOGETHER_NEAR = 50;           // Hz: stations closer than this overlap; their amplitudes are found together, ...
+export const TOGETHER_BLOCKS = 4;          //   ... at every 4th block, ...
+export const TOGETHER_ROUNDS = 15;         //   ... in this many rounds, ...
+export const TOGETHER_DAMP = 0.01;         //   ... a little too small, in case two of them are hardly different
+export const TOGETHER_LEAST = 1e-4;        // less of the filter's window than this is none
 export const PHASE_BLOCK = 32;             // samples per phase block
 export const PULSE_FLAT = 1e-9;            // a pulse counts as over when its phase is this near to its end
 export const TRIALS = 3;                   // start times compared by the refinement
@@ -98,7 +103,7 @@ export const MIDDLE_SAMPLES = 47*3456;
 export const EARLY_MAX_DT = 0.396;         // s: later signals are not complete at the middle stage
 export const PASSES_FAST = 2;              // passes per stage at depth 1 ...
 export const PASSES_FULL = 3;              //   ... and at depths 2 and 3
-export const MAX_PASSES = 15;              // searches per recording
+export const MAX_PASSES = 18;              // searches per recording
 
 // band searched, Hz
 export const BAND_LOW = 200;
@@ -150,7 +155,9 @@ export const SNR_RATIO_MIN = 0.1;          // below this ...
 export const SNR_RATIO_FLOOR = 0.001;      //   ... the ratio counts as this
 export const QUAL_SCALE = 60;              // quality = 1 - (errors + distance)/60
 export const REUSE_CHANGE = 1e-8;          // a failed candidate is tried again if its band
-                                           // changed by more than this share of its energy
+                                           // changed by more than this share of its energy, ...
+export const REUSE_CHANGE_DEEP = 1e-4;     //   ... beyond depth 2 ...
+export const REUSE_CHANGE_LAST = 1e-2;     //   ... and in the last stage of extraDeep
 
 // noise baseline
 export const BASE_SEGMENTS = 10;
@@ -173,6 +180,7 @@ export const BP_LEARNT = 6;                // the round that tells the channel t
 // ordered-statistics decoding
 export const OSD_TRIES_DEEP = 2;           // sets of soft bits tried at depth 3
 export const OSD_MAX_TRIES = 3;            //   ... and with the channel tracker, too
+export const OSD_LEAST_MORE = 12;          // what they have to promise for more than the first set of them
 export const OSD_PIVOT_EXTRA = 20;         // columns past LDPC_K searched for a pivot
 export const OSD_TEST_BITS = 40;           // parity bits looked at first ...
 export const OSD_MAX_ERRORS = 12;          //   ... and the most errors allowed in them
@@ -203,6 +211,7 @@ export const TRACK_OSD_TRIES = 2;
 export const TRACK_LEAST_FIRST = -15;      // in the first round: -8
 export const TRACK_LEAST_ROUNDS = 5;       // in the first round, for more rounds: 11
 export const TRACK_LEAST_LAST = 8;         // in the last round: 15
+export const TRACK_LEAST_OTHERS = 45;      // in the first round, to try those of the decoder without the tracker, too
 export const INFORMATION_STEPS = 16;       // table of the information in a soft bit: steps for a log-likelihood ratio of 1 ...
 export const INFORMATION_SIZE = 256;       //   ... and all of them
 export const TRACK_TRIES = 3;              // second tries, as above: at depth 2; all of these at depth 3
@@ -558,7 +567,7 @@ export const EXIT_NOT_POSSIBLE = 51;       // the message cannot be sent as FT8
 export const EXIT_OUTPUT = 60;
 export const EXIT_INPUT = 70;
 export const EXIT_MESSAGE_COUNT = 255;
-export const MAX_RESULTS = 128;            // messages printed by the decoder
+export const MAX_RESULTS = 200;            // messages printed by the decoder
 
 // ==== 8  spectrogram =========================================================
 

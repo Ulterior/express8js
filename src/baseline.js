@@ -1,6 +1,7 @@
 // Part of express8js. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
 // baseline.js -- the noise level at each frequency: a smooth curve through the quietest
-// bins of the spectrum.
+// bins of the spectrum. It cannot follow the edges of a receiver's filter, where it is much too high or too low, so there is a second one:
+// the mean of the quietest bins in the middle of each part of the band, and straight lines between.
 import {BASE_SEGMENTS, BASE_PERCENTILE, BASE_POINTS, BASE_TERMS, BASE_RAISE_DB, DB_PER_BEL, FIT_MIN_POWER, PERCENT} from './constants.js';
 
 /** The curve of BASE_TERMS terms that lies closest to the points (x[i], y[i]) by least
@@ -52,21 +53,28 @@ export function percentile(values, percent) {
   return values.slice().sort()[Math.min(Math.max(rank, 1), values.length) - 1];
 }
 
-/** noise level in dB of the bins low ... high of a power spectrum; power[0] is bin 1 */
+/** noise level in dB of the bins low ... high of a power spectrum, as {curve, parts}; power[0] is bin 1 */
 export function noiseBaseline(power, low, high) {
   const db = new Float32Array(high - low + 1);
   for (let i = 0; i < db.length; i++) db[i] = DB_PER_BEL*Math.log10(power[low + i - 1]);
-  const length = Math.floor(db.length/BASE_SEGMENTS), x = [], y = [];
+  const length = Math.floor(db.length/BASE_SEGMENTS), x = [], y = [], levels = [];
   for (let s = 0; s < BASE_SEGMENTS; s++) {
     const segment = db.subarray(s*length, (s + 1)*length), level = percentile(segment, BASE_PERCENTILE);
-    for (let i = 0; i < length && x.length < BASE_POINTS; i++) {
-      if (segment[i] <= level) {
-        x.push(s*length + i);
-        y.push(segment[i]);
-      }
+    let sum = 0, quiet = 0;
+    for (let i = 0; i < length; i++) {
+      if (!(segment[i] <= level)) continue;
+      sum += segment[i]; quiet++;
+      if (x.length === BASE_POINTS) continue;
+      x.push(s*length + i);
+      y.push(segment[i]);
     }
+    levels.push(quiet ? sum/quiet : level);
   }
   const middle = db.length >> 1;
   const curve = fitCurve(x.map(v => v - middle), y, -middle, db.length);
-  return curve.map(v => v + BASE_RAISE_DB);
+  const parts = curve.map((_, i) => {
+    const at = length ? Math.min(Math.max(i/length - 0.5, 0), BASE_SEGMENTS - 1) : 0, s = Math.min(Math.floor(at), BASE_SEGMENTS - 2);
+    return levels[s] + (at - s)*(levels[s + 1] - levels[s]) + BASE_RAISE_DB;
+  });
+  return {curve: curve.map(v => v + BASE_RAISE_DB), parts};
 }

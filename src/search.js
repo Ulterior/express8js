@@ -36,7 +36,7 @@ export class Search {
     for (let i = 0; i < SPEC_FFT; i++) this.#window[i] *= 2*SYMBOL_SAMPLES/WINDOW_SCALE/sum;
   }
 
-  /** noise level in dB of the bins low ... high; audio starts at audio[at] */
+  /** noise level in dB of the bins low ... high, see noiseBaseline; audio starts at audio[at] */
   baseline(audio, at, low, high) {
     const sum = new Float64Array(SPEC_BINS), line = this.#line;
     for (let j = 0; j < BASE_SPECTRA; j++) {

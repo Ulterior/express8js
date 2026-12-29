@@ -176,6 +176,7 @@ function symbolTones(i) {
 
 const tonePower = new Float64Array(SYMBOLS*TONES);
 const ampR = new Float64Array(SYMBOLS*TONES), ampI = new Float64Array(SYMBOLS*TONES);      // in the order of the bits they stand for
+const savedPower = new Float64Array(SYMBOLS*TONES), savedR = new Float64Array(SYMBOLS*TONES), savedI = new Float64Array(SYMBOLS*TONES);
 function demodulateSymbol(start, k) {
   const at = start + k*DOWN_SYMBOL, o = k*TONES;
   if (inside(at)) symbolTones(PAD + at);
@@ -350,20 +351,25 @@ function information(set) {
   return sum;
 }
 let promise = 0;                           // of the last soft bits for which no codeword was found, if they had a limit
+let hoped = 0;                             // the same, but also if a codeword was found by OSD and is no message
 
 /** Finds the codeword for a set of soft bits and writes it to word. Returns the number of
  * errors corrected and their weight, or null. learnt: see beliefPropagation. OSD takes most of the time. It is left out if the soft
- * bits promise less than least: their information, less the fewest failed checks of belief propagation. */
-function correct(set, known, tries, learnt = null, least = -Infinity) {
+ * bits promise less than least: their information, less the fewest failed checks of belief propagation. All but the first of its
+ * attempts need still more, OSD_LEAST_MORE. from: leave out this many attempts, which have failed on the same soft bits before. */
+function correct(set, known, tries, learnt = null, least = -Infinity, from = 0) {
   promise = Infinity;
+  hoped = C.TRACK_LEAST_ROUNDS;
   const tried = sums.slice(0, Math.max(tries, 0));
   let errors = 0;
   if (beliefPropagation(set, known, tried, word, learnt)) {
     for (let i = 0; i < LDPC_N; i++) if (word[i] ? set[i] < 0 : set[i] > 0) errors++;
   } else {
     const hope = tries === NO_OSD || least === -Infinity ? Infinity : information(set) - fewestFailed();
+    hoped = hope;
     if (hope < least) { promise = hope; return null; }
-    for (const s of tries === OSD_ON_BITS ? [set] : tried) if ((errors = orderedStatistics(s, known, word)) > 0) break;
+    const attempts = tries === OSD_ON_BITS ? 1 : hope < C.OSD_LEAST_MORE ? Math.min(tried.length, 1) : tried.length;
+    for (let i = from; i < attempts; i++) if ((errors = orderedStatistics(tries === OSD_ON_BITS ? set : tried[i], known, word)) > 0) break;
     if (errors <= 0) { promise = hope; return null; }
   }
   let distance = 0;
@@ -380,16 +386,19 @@ function trackSignal() {
   return track(FIRST_ONLY, null, null, null) >= C.TRACK_FIRST && track(ALL_MODELS, null, null, tracked) >= C.TRACK_ALL;
 }
 
+let firstHope = 0;                         // what the soft bits of its first round promised
+
 /** Error correction of the soft bits of the tracker. If it fails, what it has learnt about the bits helps the tracker
- * to tell the tones apart, and it tries again, unless the soft bits are hopeless. */
-function correctTracked(tries) {
+ * to tell the tones apart, and it tries again, unless the soft bits are hopeless. from: see correct */
+function correctTracked(tries, from) {
   const set = tracked.slice();
-  let found = correct(set, null, tries, learnt, C.TRACK_LEAST_FIRST);
+  let found = correct(set, null, tries, learnt, C.TRACK_LEAST_FIRST, from);
+  firstHope = hoped;
   if (!found && promise < C.TRACK_LEAST_ROUNDS) return null;
   for (let round = 1; round <= C.TRACK_ROUNDS && !found; round++) {
     for (let i = 0; i < LDPC_N; i++) prior[i] = Math.max(Math.min(C.TRACK_FEEDBACK*(learnt[i] - set[i]), C.TRACK_FEEDBACK_MAX), -C.TRACK_FEEDBACK_MAX);
     track(ALL_MODELS, null, prior, set);
-    found = correct(set, null, round === C.TRACK_ROUNDS ? tries : NO_OSD, learnt, C.TRACK_LEAST_LAST);
+    found = correct(set, null, round === C.TRACK_ROUNDS ? tries : NO_OSD, learnt, C.TRACK_LEAST_LAST, from);
   }
   return found;
 }
@@ -424,26 +433,29 @@ function snrOf(tones, noise) {
   return C.DB_PER_BEL*Math.log10(ratio > C.SNR_RATIO_MIN ? ratio : C.SNR_RATIO_FLOOR) - C.SNR_BANDWIDTH_DB;
 }
 
-// The sets of soft bits: 0 is from 1 symbol, which is enough for strong signals. After those of the tracker the rest finds few more,
-// so depth 2 leaves it out.
+// The sets of soft bits: 0 is from 1 symbol, which is enough for strong signals, so with the tracker OSD is left out there. After those of
+// the tracker the rest finds few more, so depth 2 leaves it out, and depth 3 only tries it if the tracker's promise much.
 const SETS_NORMAL = [0, 1, 2, 3], SETS_EXTRA = [0, C.TRACK_LLR], SETS_EXTRA_DEEP = [0, C.TRACK_LLR, 1, 2, 3];
+const SETS_OTHER = SETS_EXTRA_DEEP.slice(2);
 const SETS_SHIFTED = [1, 2];               // a small change of frequency only matters over 2 or 3 symbols
 
 /** The error correction has found a codeword, in word: is it a message? Returns the signal, null if not, or TOO_WEAK if other
  * soft bits will not help. What only depth 3 or a second try finds is checked more strictly. So are free texts and the kinds of rareKind(),
- * because random bits often are one. apriori: see aprioriMessages */
+ * because random bits often are one. apriori: see aprioriMessages. A weak signal that only the lower noise level lets through gets the
+ * mark extra, see decoder.js. */
 function accept(found, {freq, time, good}, apriori, second, noise, {depth, extraDeep, calls}) {
   const bits = word.slice(0, C.MSG_BITS);
   if (unpack(bits, calls, {learn: false}) === null) return null;
-  const tones = tonesOf(bits), snr = snrOf(tones, noise);
+  const tones = tonesOf(bits), snr = snrOf(tones, noise.printed);
   if (found.errors > C.TRACK_CHECK_ERRORS_RARE) {
     const {i3, n3} = messageType(bits), freeText = i3 === C.I3_N3 && (n3 === C.N3_FREE_TEXT || n3 === C.N3_TELEMETRY), rare = rareKind(bits);
     const [slack, share] = rare ? [-C.TRACK_CHECK_LEAST_RARE, 0] : freeText ? [-C.TRACK_CHECK_LEAST_TEXT, 0] : [C.TRACK_CHECK_SLACK, C.TRACK_CHECK_SHARE];
     const check = rare || freeText || (found.errors > C.TRACK_CHECK_ERRORS && (extraDeep || second || depth === C.DEPTH_DEEP));
     if (check && !believable(tones, apriori && apriori.known, slack, share)) return null;
   }
-  if (good <= C.SYNC_WEAK && snr < C.SNR_MIN) return TOO_WEAK;
-  return {bits, tones, freq, time, snr: Math.max(snr, C.SNR_MIN), ...found, ap: apriori ? apriori.type : 0};
+  const extra = good <= C.SYNC_WEAK && snr < C.SNR_MIN;
+  if (extra && snrOf(tones, noise.least) < C.SNR_MIN) return TOO_WEAK;
+  return {extra, bits, tones, freq, time, snr: Math.max(snr, C.SNR_MIN), ...found, ap: apriori ? apriori.type : 0};
 }
 
 /** Noise of each tone relative to the mean, from the weakest of its powers: the signal is in it only now and then. */
@@ -461,13 +473,21 @@ function unevenNoise() {
   return calm.map(v => mean > 0 ? Math.max(v/mean, C.TRACK_UNEVEN_MIN) : 1);
 }
 
-/** A signal is there, but it did not decode. Try again as if other stations were in the way: first with single tones that are
- * hit by them, then with different noise in each tone. Returns the signal or null. */
-function tryWithInterference(signal, noise, tries, context) {
-  for (const way of [{hit: true}, {uneven: unevenNoise()}]) {
+// A signal that only the lower noise level lets through is kept here, but what else there is to try may find a better one.
+let kept = null;
+function take(result) {
+  if (!result || !result.extra) return result || null;
+  kept ??= result;
+  return null;
+}
+
+/** A signal is there, but it did not decode. Try again as if other stations were in the way: ways has {hit: true} for single tones that
+ * are hit by them and {uneven} for different noise in each tone. from: see correct. Returns the signal or null. */
+function tryWithInterference(ways, signal, noise, tries, from, context) {
+  for (const way of ways) {
     prepare(tonePower, ampR, ampI, null, way);
     if (track(ALL_MODELS, null, null, tracked) < C.TRACK_ALL) continue;
-    const found = correctTracked(tries), result = found && accept(found, signal, null, true, noise, context);
+    const found = correctTracked(tries, from), result = take(found && accept(found, signal, null, true, noise, context));
     if (result) return result;
   }
   return null;
@@ -476,13 +496,14 @@ function tryWithInterference(signal, noise, tries, context) {
 const timeOf = start => Math.fround((start - 1)*Math.fround(1/C.DOWN_RATE));        // see subtractSignal
 
 /** A signal is there, but it did not decode. The best time and frequency for the sync symbols is not always the best for the
- * others: another signal, noise or fading may have moved it. So try again a little beside it. re and im hold its band.
+ * others: another signal, noise or fading may have moved it. So try again a little beside it. re and im hold its band. from: see correct;
+ * only for the tries that depth 2 makes, too.
  * Returns the signal or null. */
-function secondTry(spectrum, start, freq, noise, tries, context) {
+function secondTry(spectrum, start, freq, noise, tries, from, context) {
   const {depth, extraDeep} = context, deep = depth === C.DEPTH_DEEP;
   const steps = extraDeep ? C.TRACK_TRY_STEPS : C.SECOND_TRY_STEPS, count = extraDeep ? C.TRACK_TRIES : C.SECOND_TRIES;
   let shift = 0;                           // of the band in re and im
-  for (const [later, higher] of deep ? steps : steps.slice(0, count)) {
+  for (const [i, [later, higher]] of (deep ? steps : steps.slice(0, count)).entries()) {
     const at = start + later, near = freq + higher*C.SECOND_TRY_HZ;
     if (higher !== shift) downsample(spectrum, near);
     shift = higher;
@@ -492,13 +513,13 @@ function secondTry(spectrum, start, freq, noise, tries, context) {
     if (extraDeep) {
       prepare(tonePower, ampR, ampI);
       if (track(ALL_MODELS, null, null, tracked) < C.TRACK_ALL) continue;
-      const found = correctTracked(tries), result = found && accept(found, signal, null, true, noise, context);
+      const found = correctTracked(tries, i < count ? from : 0), result = take(found && accept(found, signal, null, true, noise, context));
       if (result) return result;
       continue;
     }
     softBits();
     for (const set of higher ? SETS_SHIFTED : SETS_NORMAL) {
-      const found = correct(llr[set], null, OSD_ON_BITS), result = found && accept(found, signal, null, true, noise, context);
+      const found = correct(llr[set], null, OSD_ON_BITS), result = take(found && accept(found, signal, null, true, noise, context));
       if (result) return result;
     }
   }
@@ -507,11 +528,13 @@ function secondTry(spectrum, start, freq, noise, tries, context) {
 
 /** Decodes one candidate.
  *   spectrum: of the recording, {re, im}
- *   freq, time: of the candidate; noise: see snrOf
+ *   freq, time: of the candidate; noise: power of the noise in a bin of the sync search, {printed: for the SNR, least: the lowest it may be}
+ *   again: the tracker of depth 2 has failed with it on the same data
  *   context: {depth, extraDeep, calls, apriori, qsoFreq}, apriori from aprioriMessages() or null
- * Returns {bits, tones, freq, time, snr, errors, distance, ap}, or {failed}, where failed is
- * FAILED_SYNC, FAILED or 0 (may succeed if tried again). */
-export function decodeCandidate(spectrum, freq, time, noise, context) {
+ * Returns {bits, tones, freq, time, snr, errors, distance, ap, extra, tried}, or {failed}, where failed is
+ * FAILED_SYNC, FAILED or 0 (may succeed if tried again). extra: only the methods that came last have found it, see decoder.js; tried is then
+ * what failed would be without them. */
+export function decodeCandidate(spectrum, {freq, time, noise, again: triedBefore = false}, context) {
   const {depth, extraDeep, apriori, qsoFreq} = context;
   downsample(spectrum, freq);
   const nominal = Math.round((time + C.NOMINAL_START)*C.DOWN_RATE);
@@ -526,6 +549,7 @@ export function decodeCandidate(spectrum, freq, time, noise, context) {
   if (good <= C.SYNC_REJECT) return {failed: FAILED_SYNC};
   dataSymbols(start);
   softBits();
+  kept = null;
   let sets = SETS_NORMAL, tries = triesAt[depth];
   if (extraDeep) {
     const deep = depth === C.DEPTH_DEEP;
@@ -537,18 +561,33 @@ export function decodeCandidate(spectrum, freq, time, noise, context) {
       sets = [];                           // near the contact, known bits may still help
     }
   }
-  const signal = {freq, time: timeOf(start), good};
+  const signal = {freq, time: timeOf(start), good}, from = triedBefore && tries > C.TRACK_OSD_TRIES ? C.TRACK_OSD_TRIES : 0;     // these have failed
   for (const pass of [...sets, ...apriori ?? []]) {
+    if (extraDeep && SETS_OTHER.includes(pass) && firstHope < C.TRACK_LEAST_OTHERS) continue;
     const extra = typeof pass === 'object' ? pass : null;
     if (extra && extra.type >= C.AP_BOTH_CALLS && Math.abs(freq - qsoFreq) > C.AP_WIDTH) continue;
     const found = extra ? correct(extraDeep ? trackKnown(extra) : insertKnown(extra), extra.known, tries)
-      : pass === C.TRACK_LLR ? correctTracked(tries) : correct(llr[pass], null, tries);
+      : pass === C.TRACK_LLR ? correctTracked(tries, from) : correct(llr[pass], null, extraDeep && pass === 0 ? NO_OSD : tries);
     const result = found && accept(found, signal, extra, false, noise, context);
     if (result === TOO_WEAK) return {failed: 0};
     if (result) return result;
   }
   // the tracker has told that there is a signal; without it, enough sync symbols have to be right
   const again = depth !== C.DEPTH_FAST && (extraDeep ? sets.length > 0 : good >= C.SYNC_SECOND_TRY);
-  return (again && ((extraDeep && tryWithInterference(signal, noise, tries, context)) || secondTry(spectrum, start, freq, noise, tries, context)))
-    || {failed: apriori ? 0 : FAILED};
+  const tried = apriori ? 0 : FAILED;
+  if (!again) return {failed: tried};
+  let uneven = null;
+  if (extraDeep) {
+    uneven = unevenNoise();
+    const result = tryWithInterference([{hit: true}, {uneven}], signal, noise, tries, from, context);
+    if (result) return result;
+    savedPower.set(tonePower); savedR.set(ampR); savedI.set(ampI);
+  }
+  const result = secondTry(spectrum, start, freq, noise, tries, from, context);
+  if (result) return result;
+  if (extraDeep && !kept) {
+    tonePower.set(savedPower); ampR.set(savedR); ampI.set(savedI);       // as it was before the second tries
+    kept = tryWithInterference([{hit: true, uneven}], signal, noise, tries, from, context) ?? kept;
+  }
+  return kept ? {...kept, extra: true, tried} : {failed: tried};
 }
