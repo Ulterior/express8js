@@ -392,6 +392,7 @@ let firstHope = 0;                         // what the soft bits of its first ro
  * to tell the tones apart, and it tries again, unless the soft bits are hopeless. from: see correct */
 function correctTracked(tries, from) {
   const set = tracked.slice();
+  learnt.fill(0);                           // belief propagation can end before it is written
   let found = correct(set, null, tries, learnt, C.TRACK_LEAST_FIRST, from);
   firstHope = hoped;
   if (!found && promise < C.TRACK_LEAST_ROUNDS) return null;

@@ -3026,6 +3026,7 @@ OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB N
    * to tell the tones apart, and it tries again, unless the soft bits are hopeless. from: see correct */
   function correctTracked(tries, from) {
     const set = tracked.slice();
+    learnt.fill(0);                           // belief propagation can end before it is written
     let found = correct(set, null, tries, learnt, TRACK_LEAST_FIRST, from);
     firstHope = hoped;
     if (!found && promise < TRACK_LEAST_ROUNDS) return null;
