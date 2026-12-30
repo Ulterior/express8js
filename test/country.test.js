@@ -17,7 +17,7 @@ test('the station that sends a message', () => {
 });
 
 test('the country of a callsign', () => {
-  for (const [callsign, country] of [['LY1H', 'Lithuania'], ['LY1H/P', 'Lithuania'], ['KH6/LY1H', 'Hawaii'], ['LY1H/QRP', 'Lithuania'],
+  for (const [callsign, country] of [['LY1H', 'Lithuania'], ['LY1H/P', 'Lithuania'], ['KH6/LY1H', 'Hawaii'], ['LY1H/QRP', 'Lithuania'], ['W1MA/1MA', 'United States'],
     ['DL1ABC', 'Fed. Rep. of Germany'], ['UA9ABC', 'Asiatic Russia'], ['UA3ABC', 'European Russia'], ['HL1AB', 'Republic of Korea'], ['IT9ABC', 'Sicily'],
     ['KG4AA', 'Guantanamo Bay'], ['KG4ABC', 'United States'], ['4U1UN', 'United Nations HQ'], ['LY1H/MM', undefined], ['Q1ABC', undefined]]) {
     assert.equal(countries.find(callsign)?.country, country, callsign);

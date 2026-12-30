@@ -57,3 +57,12 @@ test('kinds of message that are rare on the air, but not among random bits', () 
   assert.equal(unpack(bits, new Callsigns()), 'CQ EK/RX3DPK');
   assert.equal(rareKind(bits), false);
 });
+
+test('no CQ, DE or QRZ where the sender should be', () => {
+  // the 28 bits of the sender in a standard message, replaced by CQ_NRIV, DE and CQ
+  for (const token of [1003 + 14*27**3 + 18*27**2 + 9*27 + 22, 0, 2]) {
+    const bits = pack('K1ABC W9XYZ EN37', new Callsigns());
+    for (let i = 0; i < 28; i++) bits[29 + i] = token >> 27 - i & 1;
+    assert.equal(unpack(bits, new Callsigns()), null);
+  }
+});

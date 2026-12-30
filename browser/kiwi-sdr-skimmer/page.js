@@ -31,7 +31,7 @@ function onSlot({slot, samples, ...about}) {
   const {receiver} = about;
   for (const old of slots.keys()) if (old < slot - SLOTS_WAITING*SLOT_MS) slots.delete(old);
   slots.set(slot, {...about, station: stationOf(receiver.label, source.freq)});
-  requestDecode(slot, samples);
+  requestDecode(slot, samples, `${stationOf(receiver.label, source.freq)} ${about.delay.toFixed(1)}`);
 }
 
 function onDecoded({slot, messages}) {

@@ -369,7 +369,7 @@ export function unpack(bits, calls, {learn = true, myCall = '', hisCall = ''} = 
     for (let i = 0; i < 2; i++) {
       const n = r.get(C.CALL_BITS), affix = r.get(1);
       let call = i === 0 && isMine(n - C.TOKENS, C.HASH22) ? `<${myCall}>` : unpackCall(n, calls);
-      if (!call) return null;
+      if (!call || (i === 1 && n < C.TOKENS)) return null;             // CQ, DE or QRZ where the sender should be
       if (i === 0 && call.startsWith(C.WORD_CQ_MOD)) call = C.WORD_CQ_SP + call.slice(C.WORD_CQ_MOD.length);
       if (!isHashed(call) && call !== C.WORD_DE && !isCq(call)) {
         if (affix) call += ends;
@@ -393,7 +393,7 @@ export function unpack(bits, calls, {learn = true, myCall = '', hisCall = ''} = 
     }
     text = words.join(' ');
   } else if (i3 === C.I3_RTTY) {
-    const thanks = r.get(1), a = call28(), b = call28(), roger = r.get(1), rst = C.RTTY_REPORT_BASE + C.RTTY_REPORT_STEP*r.get(C.RTTY_REPORT_BITS);
+    const thanks = r.get(1), a = call28(), sender = r.get(C.CALL_BITS), b = sender < C.TOKENS ? null : unpackCall(sender, calls), roger = r.get(1), rst = C.RTTY_REPORT_BASE + C.RTTY_REPORT_STEP*r.get(C.RTTY_REPORT_BITS);
     const n = r.get(C.RTTY_EXCH_BITS), state = STATES[n - C.RTTY_STATE_BASE - 1];
     if (!a || !b) return null;
     text = `${thanks ? C.WORD_TU_SP : ''}${a} ${b}${roger ? ` ${C.WORD_R}` : ''}`;

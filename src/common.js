@@ -4,6 +4,7 @@ export {decode, Decoder} from './decoder.js';
 export {startHelper} from './helper.js';
 export {encode, messageTones, MessageError} from './encoder.js';
 export {Callsigns} from './callsigns.js';
+export {Memory} from './memory.js';
 export {readWav, writeWav} from './wav.js';
 export {resample, Resampler} from './resampler.js';
 export {Countries, senderOf} from './country.js';

@@ -47,13 +47,14 @@ function setStatus(text, error = false) {
  *   {type: 'calls', text}                     callsigns from an earlier visit
  *   {type: 'cty', text}                       cty.dat
  *   {type: 'countries', on}                   add who sends a message?
- *   {type: 'decode', slot, samples, options, settings}   options for the decoder
+ *   {type: 'decode', slot, samples, from, options, settings}   options for the decoder; from: see requestDecode
  * It answers to 'decode' twice: at once with {slot, picture}, and when it has decoded the slot with {slot, picture, json, time,
  * calls, callCount}, or {slot, error}. json has a JSON object for each message, on a line of its own.
  * To 'countries' it answers with {slot, json} for the last slot. */
 function workerMain(express8js) {
   const decoder = new express8js.ParallelDecoder();
   let countries = null, wanted = false, last = null;       // {slot, messages}
+  let memory = null, source = null;        // what was heard in the last slots, and from where
 
   const jsonOf = messages => messages.map((message, index) => express8js.messageJson(message, {index}, wanted ? countries : null)).join('\n');
 
@@ -62,7 +63,7 @@ function workerMain(express8js) {
     self.postMessage(result, result.picture ? [result.picture.pixels.buffer] : []);
   }
 
-  self.onmessage = async ({data: {type, slot, samples, options, settings, text, on}}) => {
+  self.onmessage = async ({data: {type, slot, samples, from, options, settings, text, on}}) => {
     if (type === 'calls') { decoder.calls.load(text); return; }
     if (type === 'cty') { countries = new express8js.Countries(text); return; }
     if (type === 'countries') {
@@ -72,6 +73,8 @@ function workerMain(express8js) {
     }
     try {
       answer({slot, picture: express8js.drawSpectrogram(samples, [], null, settings)});
+      if (from !== source) { memory = from === null ? null : new express8js.Memory(); source = from; }
+      if (memory && options.extraDeep) Object.assign(options, {memory, slot: slot/settings.slotMs});
       const begin = performance.now(), messages = await decoder.decode(samples, options), time = performance.now() - begin;
       last = {slot, messages};
       answer({slot, picture: express8js.drawSpectrogram(samples, [], decoder.sync, settings), json: jsonOf(messages), time,
@@ -87,15 +90,17 @@ const worker = new Worker(scriptUrl(`(${workerMain})((${createExpress8js})());`)
 let decoding = 0;                          // requests that the worker has not answered yet
 let listed = null;                         // the slot in the list of messages
 
-/** slot: start in ms, or the name of a recording */
-function requestDecode(slot, samples) {
+/** slot: start in ms, or the name of a recording
+ *  from: for slots that follow each other, a text that stays the same as long as they come from the same place with the same delay. With
+ *  extra deep the decoder then remembers what it has heard, and looks for messages that are expected. */
+function requestDecode(slot, samples, from = null) {
   if (decoding > 1) {                      // better to skip a slot than to fall further behind
     setStatus('This computer is too slow for this depth; a slot was skipped', true);
     return;
   }
   decoding++;
   const depth = $('depth').value, options = {depth: parseInt(depth), extraDeep: depth.endsWith('x')};
-  worker.postMessage({type: 'decode', slot, samples, options, settings: {high: BAND_HIGH, rowPixels: ROW_PIXELS, ruler: false}});
+  worker.postMessage({type: 'decode', slot, samples, from, options, settings: {high: BAND_HIGH, rowPixels: ROW_PIXELS, ruler: false, slotMs: SLOT_MS}});
 }
 
 worker.onmessage = ({data}) => {
@@ -252,11 +257,11 @@ function describe({callsign, continent, cq_zone: cq, itu_zone: itu, utc_offset: 
 
 /** Shows the messages of a slot in place of those before. The numbers are the ones in the picture. */
 function list(messages) {
-  $('messages').replaceChildren(...messages.map(({index, snr, dt, freq, message, extra_deep: extra, caller}) => {
+  $('messages').replaceChildren(...messages.map(({index, snr, dt, freq, message, extra_deep: extra, expected, caller}) => {
     const item = document.createElement('li'), country = caller?.country ?? '';
     if (message.startsWith('CQ ')) item.className = 'cq';
     if (caller) item.title = describe(caller);
-    const parts = {number: index, snr: `${snr}${extra ? '*' : ' '}`, dt: dt.toFixed(1), freq: freq.toFixed(0), text: message, country: COUNTRY_NAMES[country] ?? country};
+    const parts = {number: index, snr: `${snr}${expected ? '+' : extra ? '*' : ' '}`, dt: dt.toFixed(1), freq: freq.toFixed(0), text: message, country: COUNTRY_NAMES[country] ?? country};
     for (const [name, value] of Object.entries(parts)) {
       const part = document.createElement('span');
       part.className = name;

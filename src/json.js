@@ -28,7 +28,7 @@ function caller(message, countries) {
 export function messageJson(message, about = {}, countries = null) {
   const members = Object.entries(about).map(([name, value]) => [name, JSON.stringify(value)]), who = countries && caller(message.message, countries);
   members.push(['message', JSON.stringify(message.message)], ['snr', message.snr], ['dt', fixed(message.dt, 1)], ['freq', fixed(message.freq, 1)],
-    ['sync', fixed(message.sync, 1)], ['quality', fixed(message.quality, 2)], ['extra_deep', message.extraDeep]);
+    ['sync', fixed(message.sync, 1)], ['quality', fixed(message.quality, 2)], ['extra_deep', message.extraDeep], ['expected', message.expected]);
   if (who) members.push(['caller', who]);
   return object(members);
 }

@@ -151,7 +151,7 @@ async function startListening() {
     await audio.audioWorklet.addModule(scriptUrl(`(${audioMain})();`));
     await audio.resume();
     const resampler = new express8js.Resampler(audio.sampleRate);
-    const recorder = new SlotRecorder(requestDecode);
+    const from = `sound since ${Date.now()}`, recorder = new SlotRecorder((slot, samples) => requestDecode(slot, samples, from));
     const pieces = new AudioWorkletNode(audio, 'pieces', {numberOfOutputs: 1}), silent = new GainNode(audio, {gain: 0});
     pieces.port.onmessage = ({data}) => recorder.add(resampler.process(data), Date.now());
     // the browser only runs what leads to the loudspeaker

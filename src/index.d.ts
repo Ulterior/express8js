@@ -22,6 +22,17 @@ export interface DecodeOptions {
   hisCall?: string;
   /** for apriori: 0 calling CQ or listening, 1 replying, 2 report, 3 roger report, 4 rogers, 5 sending 73 */
   qsoState?: 0 | 1 | 2 | 3 | 4 | 5;
+  /** for slots that follow each other: also look for messages that are expected from the slots before; default none */
+  memory?: Memory | null;
+  /** with memory: number of this slot, for example the UTC time in s / 15 */
+  slot?: number;
+}
+
+/** What was heard in the last slots. One for each series of slots; see DecodeOptions */
+export class Memory {
+  constructor();
+  /** forgets everything, for another receiver or band */
+  clear(): void;
 }
 
 export interface Message {
@@ -32,14 +43,16 @@ export interface Message {
   dt: number;
   /** of the lowest tone, in Hz */
   freq: number;
-  /** strength of the synchronisation tones relative to the noise */
+  /** strength of the synchronisation tones relative to the noise; if expected: how far it is above chance, in standard deviations */
   sync: number;
-  /** near 1 is a clean decode, near 0 or negative is more likely false */
+  /** near 1 is a clean decode, near 0 or negative is more likely false; if expected: share of the symbols whose strongest tone is the right one */
   quality: number;
   /** type of a-priori information used, 0 if none */
   ap: number;
   /** only the extra deep steps found it */
   extraDeep: boolean;
+  /** it was only found because the memory expected it */
+  expected: boolean;
 }
 
 export interface CountryInfo {

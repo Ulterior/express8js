@@ -263,6 +263,35 @@ export const AP_LLR_GAIN = 1.01;
 export const AP_CALL_BITS = 29;            // a callsign and its /R or /P
 export const AP_DUMMY_CALL = 'KA1ABC';     // stands for an unknown second callsign
 
+// Expected messages, see memory.js: what the stations of the last slots have sent, or would send next, is compared with what is left of
+// the audio
+export const MEMORY_SLOTS = 8;             // slots back
+export const MEMORY_ANSWERS = 3;           //   ... and for messages that ask for an answer
+export const MEMORY_STATIONS = 600;        // looked for in a slot
+export const MEMORY_PARTNERS = 4;          // whom a station has called, its last ones
+export const MEMORY_TEXTS = 2048;          // expected of a station
+export const MEMORY_NEAR = 10;             // Hz: a station heard at two places further apart than this sends two signals
+export const MEMORY_DF = 4;                // it is looked for around its last place, this many steps each way in frequency ...
+export const MEMORY_DT = 4;                //   ... and in time ...
+export const MEMORY_HZ = 0.5;              //   ... of 0.5 Hz and 5 ms, ...
+export const MEMORY_COARSE = 2;            //   ... first only at every second one
+export const MEMORY_GROUPS = 4;            // the amplitudes of 1, 2, 4 and 8 symbols are added before they are squared
+export const MEMORY_CAP = 12;              // the most that one group can count, in units of the noise
+export const MEMORY_CHANCE = 64;           // random messages that show what chance reaches ...
+export const MEMORY_CHANCE_COARSE = 16;    //   ... and in the first look
+export const MEMORY_SEED = 12345;
+export const RANDOM_FACTOR = 1103515245, RANDOM_STEP = 12345;
+export const MEMORY_SPREAD_MIN = 1e-3;
+export const MEMORY_REPORT_MIN = -26;      // dB: reports that are expected
+export const MEMORY_REPORT_MAX = 24;
+// What a message has to reach, in standard deviations of the random ones: all of it, and its second half alone, which has nothing but
+// parity and checksum, so that it is different for each text of a station. More for a report, as there are 51 of them
+export const MEMORY_LEAST = 6;
+export const MEMORY_LEAST_HALF = 4;
+export const MEMORY_LEAST_REPORT = 7;
+export const MEMORY_LEAST_REPORT_HALF = 5.5;
+export const MEMORY_LEAST_COARSE = 2.5;    // in the first look
+
 export const MAX_DECODES = 200;            // messages kept per recording
 
 // ==== 4  text and callsigns ==================================================
@@ -322,6 +351,8 @@ export const SUFFIX_R = '/R';
 // message types: i3, and n3 when i3 is 0
 export const N3_BIT = 71;                  // their place in the message
 export const I3_BIT = 74;
+export const ROGER_BIT = 58;              // in a standard message: R before what follows, ...
+export const GRID4_BIT = 59;               //   ... and the locator or report
 export const TYPE_BITS = 3;
 export const I3_N3 = 0;
 export const I3_STANDARD = 1;              // with /R
@@ -502,6 +533,7 @@ export const CSV_HEADER = 'filename, index, message, sync, SNR, dr, freq, nap, q
 export const CSV_COUNTRY = 'country';      // with --cty.dat, the last column
 export const CSV_SEPARATOR = ', ';
 export const EXTRA_DEEP_MARK = '*';        // after the SNR of a message that only --extra-deep finds
+export const EXPECTED_MARK = '+';          // after the SNR of a message that was only found because it was expected
 export const OPT_THREADS = '--threads';
 export const ENV_THREADS = 'FT8_NTHREADS';
 export const THREADS_FORM = /^[1-9]\d{0,2}$/;

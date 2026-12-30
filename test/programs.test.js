@@ -41,7 +41,7 @@ test('JSON, countries and the mark of extra deep', () => {
   assert.deepEqual(json.map(({file, index, message, snr, extra_deep: extra}) => [file, String(index), message, `${snr}${extra ? '*' : ''}`]),
     plain.slice(1).map(line => line.split(', ')).map(l => [l[0], l[1], l[2], l[4]]));
   assert.equal(full.length, 9);
-  assert.ok(full[1].endsWith('"extra_deep": false, "caller": {"callsign": "G0FHM", "country": "England", "prefix": "G", "continent": "EU", "cq_zone": 14, '
+  assert.ok(full[1].endsWith('"extra_deep": false, "expected": false, "caller": {"callsign": "G0FHM", "country": "England", "prefix": "G", "continent": "EU", "cq_zone": 14, '
     + '"itu_zone": 27, "latitude": 52.77, "longitude": -1.47, "utc_offset": 0, "wae_only": false}}'), full[1]);
   assert.equal(run('decode', [recording, `--cty.dat=${file('missing.dat')}`]).status, 1);
   writeFileSync(file('silent.wav'), readFileSync(recording).fill(0, 44));

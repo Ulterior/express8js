@@ -11,12 +11,13 @@ const CALLSIGN = /^(?=.*[0-9])(?=.*[A-Z])[A-Z0-9/]+$/;
 const UNKNOWN = UNKNOWN_CALL.slice(1, -1);
 const isCallsign = word => word.length >= CTY_CALL_MIN && word.length <= CTY_CALL_MAX && CALLSIGN.test(word);
 
-/** The part of a callsign that tells the country: LY1H/P -> LY1H, KH6/LY1H -> KH6 */
-function countryPart(callsign) {
+/** The parts of a callsign that can tell the country, the likely one first: LY1H/P -> LY1H, KH6/LY1H -> KH6 LY1H. The second one is for the case that
+ * the first is no prefix after all, as in W1MA/1MA. */
+function countryParts(callsign) {
   const slash = callsign.indexOf('/');
-  if (slash < 0) return callsign;
+  if (slash < 0) return [callsign];
   const left = callsign.slice(0, slash), right = callsign.slice(slash + 1);
-  return right.length >= left.length || CTY_NO_PREFIX.test(right) ? left : right;
+  return CTY_NO_PREFIX.test(right) ? [left] : right.length >= left.length ? [left, right] : [right, left];
 }
 
 export class Countries {
@@ -41,7 +42,7 @@ export class Countries {
   /** What is known about a callsign, or null: {country, prefix, continent, cqZone, ituZone, latitude, longitude, utcOffset, waeOnly}, with
    * latitude north, longitude east, and utcOffset in hours ahead of UTC */
   find(callsign) {
-    const entry = callsign.length > CTY_CALL_MAX || NO_PLACE.test(callsign) ? null : this.#entries.get(`=${callsign}`) ?? this.#byPrefix(countryPart(callsign));
+    const entry = callsign.length > CTY_CALL_MAX || NO_PLACE.test(callsign) ? null : this.#entries.get(`=${callsign}`) ?? countryParts(callsign).reduce((found, part) => found ?? this.#byPrefix(part), null);
     if (!entry) return null;
     // the marks behind an entry change some values: (CQ zone) [ITU zone] <latitude/longitude> {continent} ~hours behind UTC~
     const {marks} = entry, found = {...entry.country}, behind = mark => { const at = marks.indexOf(mark); return at < 0 ? null : marks.slice(at + 1); };

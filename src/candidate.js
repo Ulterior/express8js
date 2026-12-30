@@ -38,7 +38,7 @@ const DF = C.SAMPLE_RATE/C.BAND_FFT;
 
 /** Cuts the band f0 - 1.5 ... f0 + 8.5 tones out of the spectrum of the recording, moves
  * f0 to zero and transforms back, into re and im. */
-function downsample(spectrum, f0) {
+export function downsample(spectrum, f0) {
   const zero = Math.round(f0/DF), first = Math.round((f0 - C.BAND_BELOW*C.BAUD)/DF), last = Math.round((f0 + C.BAND_ABOVE*C.BAUD)/DF);
   const count = last - first + 1, below = zero - first;    // the first ones are negative frequencies
   const {re: sr, im: si} = spectrum, xr = fft.inI, xi = fft.inR;         // swapped: the inverse transform
@@ -172,6 +172,32 @@ function symbolTones(i) {
       outI[k] += eightR[k]*s + eightI[k]*c;
     }
   }
+}
+
+/** mean power of a tone in the band of downsample(), for toneAmplitudes() */
+export function bandNoise() {
+  let power = 0;
+  for (let i = PAD; i < PAD + DOWN_SAMPLES; i++) power += re[i]*re[i] + im[i]*im[i];
+  return power/DOWN_SAMPLES*DOWN_SYMBOL*C.DOWN_RATE/((C.BAND_BELOW + C.BAND_ABOVE)*C.BAUD);
+}
+const noiseLevel = new Float64Array(SYMBOLS*TONES);
+/** The amplitudes of all tones in the band of downsample(), for a signal that begins at start, into toR and toI. Each is divided by the noise:
+ * the mean of half the power of the other tones and half of `noise`. 0 outside the recording. Returns the power of the noise for each */
+export function toneAmplitudes(start, noise, toR, toI) {
+  for (let k = 0, o = 0; k < SYMBOLS; k++, o += TONES) {
+    const at = start + k*DOWN_SYMBOL;
+    if (!inside(at)) { toR.fill(0, o, o + TONES); toI.fill(0, o, o + TONES); continue; }
+    symbolTones(PAD + at);
+    let sum = 0;
+    for (let t = 0; t < TONES; t++) sum += outR[t]*outR[t] + outI[t]*outI[t];
+    for (let t = 0; t < TONES; t++) {
+      const x = outR[t], y = outI[t], level = (sum - x*x - y*y)*(0.5/(TONES - 1)) + 0.5*noise, scale = level > 0 ? 1/Math.sqrt(level) : 0;
+      noiseLevel[o + t] = level;
+      toR[o + t] = x*scale;
+      toI[o + t] = y*scale;
+    }
+  }
+  return noiseLevel;
 }
 
 const tonePower = new Float64Array(SYMBOLS*TONES);
@@ -430,6 +456,9 @@ function believable(tones, known, slack, share) {
 function snrOf(tones, noise) {
   let signal = 0;
   for (let k = 0; k < SYMBOLS; k++) signal += tonePower[k*TONES + tones[k]];
+  return snrOfPower(signal, noise);
+}
+export function snrOfPower(signal, noise) {
   const ratio = signal/noise/C.SNR_NOISE_SCALE - 1;
   return C.DB_PER_BEL*Math.log10(ratio > C.SNR_RATIO_MIN ? ratio : C.SNR_RATIO_FLOOR) - C.SNR_BANDWIDTH_DB;
 }

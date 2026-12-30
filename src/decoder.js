@@ -14,8 +14,10 @@
 //
 // Every signal that is subtracted changes a little what is found after it, and now and then a message gets lost by that. So the
 // finds of the methods that were added last (extra, see candidate.js) wait for the last stage of extraDeep.
+//
+// With a memory (memory.js) it looks at last for messages that are expected from the slots before.
 import * as C from './constants.js';
-import {aprioriMessages} from './candidate.js';
+import {aprioriMessages, snrOfPower} from './candidate.js';
 import {Band} from './band.js';
 import {decodeCandidates} from './helper.js';
 import {Search} from './search.js';
@@ -25,6 +27,9 @@ import {Callsigns} from './callsigns.js';
 
 // A signal can start before the recording or run past its end, so there are zeros around it.
 const FIRST = 27000, LAST = FIRST + C.SLOT_SAMPLES, AUDIO = LAST + 10000;
+
+/** the noise at a frequency, from a baseline that begins at bin lowBin */
+const powerAt = (level, freq, lowBin) => C.DB_PER_BEL**((level[Math.round(freq/C.SPEC_DF) - lowBin] - C.BASE_REF_DB)/C.DB_PER_BEL);
 
 /** has the end of a signal arrived by the middle stage? */
 const isEarly = signal => signal.time - C.NOMINAL_START < C.EARLY_MAX_DT;
@@ -41,16 +46,17 @@ function toAudio(samples) {
 
 function checked(options) {
   const {depth = C.DEPTH_NORMAL, low = C.BAND_LOW, high = C.BAND_HIGH, qsoFreq = C.QSO_FREQ, extraDeep = false, refineFix = false,
-    apriori = false, myCall = '', hisCall = '', qsoState = 0} = options;
+    apriori = false, myCall = '', hisCall = '', qsoState = 0, memory = null, slot = null} = options;
   if (![C.DEPTH_FAST, C.DEPTH_NORMAL, C.DEPTH_DEEP].includes(depth)) throw new RangeError(`depth must be 1, 2 or 3, not ${depth}`);
   if (extraDeep && depth < C.DEPTH_NORMAL) throw new RangeError('extraDeep needs depth 2 or 3');
   if (!(low <= high)) throw new RangeError(`the band from ${low} to ${high} Hz is empty`);
+  if (memory && !Number.isInteger(slot)) throw new RangeError('memory needs the number of the slot');
   if (!C.AP_TYPES[qsoState]) throw new RangeError(`qsoState must be 0 to ${C.AP_TYPES.length - 1}, not ${qsoState}`);
   let lowHz = low, highHz = high;          // keep clear of the edges of the filter
   const width = high - low;
   if (lowHz < C.BAND_LOW_LIMIT) { lowHz = C.BAND_LOW_LIMIT; if (width < C.BAND_MIN_WIDTH) highHz = lowHz + width; }
   if (highHz > C.BAND_HIGH_LIMIT) { highHz = C.BAND_HIGH_LIMIT; if (width < C.BAND_MIN_WIDTH) lowHz = highHz - width; }
-  return {depth, low: lowHz, high: highHz, qsoFreq, extraDeep, refineFix, apriori, myCall: myCall.toUpperCase(), hisCall: hisCall.toUpperCase(), qsoState};
+  return {depth, low: lowHz, high: highHz, qsoFreq, extraDeep, refineFix, apriori, myCall: myCall.toUpperCase(), hisCall: hisCall.toUpperCase(), qsoState, memory, slot};
 }
 
 export class Decoder {
@@ -104,6 +110,7 @@ export class Decoder {
       if (extraDeep) yield* this.#lastStage();
     }
     const messages = this.#withoutDoubles();
+    if (this.#options.memory) messages.push(...yield* this.#expected());
     this.#samples = this.#audio = this.#signals = this.#extras = null;
     return messages;
   }
@@ -162,7 +169,7 @@ export class Decoder {
       if (band.passes >= C.MAX_PASSES) band.reset();
       band.update(audio, FIRST, low, high);
       const {curve, parts} = this.#search.baseline(audio, FIRST, lowBin, highBin);
-      const power = (level, freq) => C.DB_PER_BEL**((level[Math.round(freq/C.SPEC_DF) - lowBin] - C.BASE_REF_DB)/C.DB_PER_BEL);
+      const power = (level, freq) => powerAt(level, freq, lowBin);
       const noiseAt = freq => { const printed = power(curve, freq); return {printed, least: beyond && this.#options.extraDeep ? Math.min(printed, power(parts, freq)) : printed}; };
       const {candidates, match} = this.#search.candidates(audio, FIRST, lowBin, highBin, threshold, qsoFreq);
       this.sync ??= {match, low: lowBin, threshold};
@@ -211,7 +218,25 @@ export class Decoder {
     this.#messages.push({
       message: signal.message, snr: Math.round(signal.snr), dt: Math.fround(signal.time - C.NOMINAL_START), freq: signal.freq,
       sync: signal.sync, quality: 1 - (signal.errors + signal.distance)/C.QUAL_SCALE, ap: signal.ap,
-      extraDeep});
+      extraDeep, expected: false});
+  }
+
+  /** the messages that are expected from the slots before and are in what is left of the recording */
+  *#expected() {
+    const {memory, slot, low, high, myCall, hisCall} = this.#options, signals = this.#signals, places = memory.placesFor(slot, signals), messages = [];
+    let results = [], curve = null;
+    const lowBin = Math.max(Math.round(low/C.SPEC_DF), 1), highBin = Math.round(high/C.SPEC_DF);
+    if (places.length) {
+      if (this.#band.passes >= C.MAX_PASSES) this.#band.reset();
+      this.#band.update(this.#audio, FIRST, low, high);
+      ({curve} = this.#search.baseline(this.#audio, FIRST, lowBin, highBin));
+      results = yield {spectrum: this.#band.spectrum, list: places.map(({task}) => task), context: {expected: true, calls: this.calls}};
+    }
+    for (const {text, freq, time, clear, match, power} of memory.keep(slot, signals, places, results)) {
+      messages.push({message: unpack(text.bits, this.calls, {myCall, hisCall}), snr: Math.max(Math.round(snrOfPower(power, powerAt(curve, freq, lowBin))), C.SNR_MIN),
+        dt: Math.fround(time - C.NOMINAL_START), freq, sync: clear, quality: match, ap: 0, extraDeep: false, expected: true});
+    }
+    return messages;
   }
 
   /** The messages. If a callsign was heard after the first message that has only its hash, the two texts of one signal differ;

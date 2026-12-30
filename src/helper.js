@@ -6,9 +6,10 @@
 // It answers the second:  {id, first, results}
 import {Callsigns} from './callsigns.js';
 import {decodeCandidate} from './candidate.js';
+import {findExpected} from './expected.js';
 
-/** list: the candidates, see decodeCandidate */
-export const decodeCandidates = (spectrum, list, context) => list.map(candidate => decodeCandidate(spectrum, candidate, context));
+/** list: the candidates, see decodeCandidate; or with context.expected places where a message is expected, see findExpected */
+export const decodeCandidates = (spectrum, list, context) => list.map(item => context.expected ? findExpected(spectrum, item) : decodeCandidate(spectrum, item, context));
 
 /** Makes this worker a helper of a ParallelDecoder. port: self in a browser, parentPort in Node.js */
 export function startHelper(port) {

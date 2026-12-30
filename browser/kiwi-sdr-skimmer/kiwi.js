@@ -398,10 +398,10 @@ function decodeText(text) { try { return decodeURIComponent(text); } catch { ret
 class DelayFinder {
   #label = null; #late = []; #empty = 0;
 
-  /** messages of a slot of the receiver, whose audio was corrected by delay; coverage: how much of the slot was there. Returns the new delay in s, or null to keep it. */
+  /** messages of a slot of the receiver, whose audio was corrected by delay; those that were expected say nothing new about it; coverage: how much of the slot was there. Returns the new delay in s, or null to keep it. */
   add(label, delay, messages, coverage = 1) {
     if (label !== this.#label) { this.#label = label; this.#late = []; this.#empty = 0; }
-    this.#late = [...this.#late, ...messages.map(({dt}) => delay + dt)].slice(-KIWI.DELAY_KEEP);
+    this.#late = [...this.#late, ...messages.filter(({expected}) => !expected).map(({dt}) => delay + dt)].slice(-KIWI.DELAY_KEEP);
     if (messages.length) this.#empty = 0; else if (coverage >= KIWI.COVER_MIN) this.#empty++;
     if (this.#late.length < KIWI.DELAY_MESSAGES) {
       if (this.#empty < KIWI.DELAY_EMPTY) return null;
