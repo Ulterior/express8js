@@ -122,13 +122,13 @@ function describe(spectrum, tones, freq, start, noise) {
 /** Looks for the clearest of the texts of a place, see Memory.placesFor(). Returns null, or {index, freq, time, clear, match, power}: number of the text, where it
  * is, how far above chance it is in standard deviations, share of the symbols that fit, and the power of the signal */
 export function findExpected(spectrum, place) {
-  const {freq, time, tones, reports} = place, start = Math.floor(time*DOWN_RATE + 1.5);
+  const {freq, time, tones, strict} = place, start = Math.floor(time*DOWN_RATE + 1.5);
   downsample(spectrum, freq - MEMORY_DF*MEMORY_HZ);
   const noise = bandNoise(), quick = compare(spectrum, place, start, noise, MEMORY_CHANCE_COARSE, MEMORY_COARSE).all;
   if (!(quick[largest(quick)] > C.MEMORY_LEAST_COARSE)) return null;
-  const clear = compare(spectrum, place, start, noise, MEMORY_CHANCE, 1), index = largest(clear.all), report = reports[index] === 1;
-  if (!(clear.all[index] > (report ? C.MEMORY_LEAST_REPORT : C.MEMORY_LEAST))) return null;
-  if (!(clear.half[index] > (report ? C.MEMORY_LEAST_REPORT_HALF : C.MEMORY_LEAST_HALF))) return null;
+  const clear = compare(spectrum, place, start, noise, MEMORY_CHANCE, 1), index = largest(clear.all), isStrict = strict[index] === 1;
+  if (!(clear.all[index] > (isStrict ? C.MEMORY_LEAST_STRICT : C.MEMORY_LEAST))) return null;
+  if (!(clear.half[index] > (isStrict ? C.MEMORY_LEAST_STRICT_HALF : C.MEMORY_LEAST_HALF))) return null;
   const o = index*MEMORY_GROUPS + MEMORY_GROUPS/2, foundFreq = freq + bestDf[o]*MEMORY_HZ, dt = bestDt[o];
   return {index, freq: foundFreq, time: time + dt/DOWN_RATE, clear: clear.all[index],
     ...describe(spectrum, tones.subarray(index*SYMBOLS, (index + 1)*SYMBOLS), foundFreq, start + dt, noise)};

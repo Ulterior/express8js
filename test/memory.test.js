@@ -41,6 +41,12 @@ test('another text of the same station is not taken for the expected one', () =>
   assert.deepEqual(run(slots), [['CQ LY1H KO24'], [], []]);
 });
 
+test('a call to a station that has just called CQ or ended a contact', () => {
+  const found = run([slotWith(['CQ LY1H KO24', 1000, STRONG]), slotWith(['CQ K9XYZ EN61', 1500, STRONG]), slotWith(['K9XYZ LY1H KO24', 1000, WEAK]),
+    slotWith(['G4ABC K1ABC RR73', 2000, STRONG]), slotWith(['K1ABC LY1H KO24', 1000, WEAK]), slotWith(), slotWith(['G4ABC LY1H KO24', 1000, WEAK])]);
+  assert.deepEqual(found, [['CQ LY1H KO24'], ['CQ K9XYZ EN61'], ['K9XYZ LY1H KO24 +'], ['G4ABC K1ABC RR73'], ['K1ABC LY1H KO24 +'], [], []]);
+});
+
 test('the memory can be cleared, needs a slot, and other decodes do not know it', () => {
   const memory = new Memory(), decoder = new Decoder(), strong = slotWith(['CQ LY1H KO24', 1000, STRONG]), weak = slotWith(['CQ LY1H KO24', 1000, WEAK]);
   assert.equal(decoder.decode(strong, {memory, slot: 7})[0].expected, false);

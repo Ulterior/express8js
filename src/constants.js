@@ -285,11 +285,12 @@ export const MEMORY_SPREAD_MIN = 1e-3;
 export const MEMORY_REPORT_MIN = -26;      // dB: reports that are expected
 export const MEMORY_REPORT_MAX = 24;
 // What a message has to reach, in standard deviations of the random ones: all of it, and its second half alone, which has nothing but
-// parity and checksum, so that it is different for each text of a station. More for a report, as there are 51 of them
+// parity and checksum, so that it is different for each text of a station. More for a report, as there are 51 of them,
+// and for a call to a station that it has not called before
 export const MEMORY_LEAST = 6;
 export const MEMORY_LEAST_HALF = 4;
-export const MEMORY_LEAST_REPORT = 7;
-export const MEMORY_LEAST_REPORT_HALF = 5.5;
+export const MEMORY_LEAST_STRICT = 7;
+export const MEMORY_LEAST_STRICT_HALF = 5.5;
 export const MEMORY_LEAST_COARSE = 2.5;    // in the first look
 
 export const MAX_DECODES = 200;            // messages kept per recording
@@ -533,7 +534,7 @@ export const CSV_HEADER = 'filename, index, message, sync, SNR, dr, freq, nap, q
 export const CSV_COUNTRY = 'country';      // with --cty.dat, the last column
 export const CSV_SEPARATOR = ', ';
 export const EXTRA_DEEP_MARK = '*';        // after the SNR of a message that only --extra-deep finds
-export const EXPECTED_MARK = '+';          // after the SNR of a message that was only found because it was expected
+export const EXPECTED_MARK = '^';          // confirmed prediction: after the SNR of a message that was only found because it was expected
 export const OPT_THREADS = '--threads';
 export const ENV_THREADS = 'FT8_NTHREADS';
 export const THREADS_FORM = /^[1-9]\d{0,2}$/;

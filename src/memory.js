@@ -10,7 +10,8 @@
 //     to the stations it has called: RR73, 73, RRR, and R with a report if it has sent a locator, or another report if it has
 //     sent one, because it may have changed;
 //     CQ with its locator;
-//     to those that have just called it: RR73, 73, RRR, and a report.
+//     to those that have just called it: RR73, 73, RRR, and a report;
+//     to those that have just called CQ or ended a contact, at the other time of the minute: its locator.
 //
 // What was found goes into the memory as well. A station that is not there any more is not found again, whatever the memory says.
 import * as C from './constants.js';
@@ -41,6 +42,7 @@ const RR73 = (() => {                      // it is sent as a locator
   return ((letter(a)*C.GRID_FIELDS + letter(b))*10 + Number(c))*10 + Number(d);
 })();
 const CQ = 2*C.TOKEN_CQ;                   // a callsign with its /R or /P, as in the message
+const ENDS = [RR73, C.MAX_GRID4 + C.REPORT_73, C.MAX_GRID4 + C.REPORT_RRR];
 
 /** A message. Standard ones have two callsigns, each with its /R or /P, and what follows. The other kinds are only expected again as
  * they were. */
@@ -57,6 +59,8 @@ class Text {
     this.hasLocator = this.end < C.MAX_GRID4 && this.end !== RR73 && !this.roger;
     this.hasReport = this.end >= C.MAX_GRID4 + C.REPORT_FIRST;
     this.isCall = this.to >= 2*C.TOKENS;   // to a station, and not CQ, DE or QRZ
+    this.isCq = this.to >= CQ && !this.isCall;                             // also CQ DX ...
+    this.isEnd = this.isCall && !this.roger && ENDS.includes(this.end);
   }
 
   /** the same bits */
@@ -65,19 +69,19 @@ class Text {
   sameSender(other) { return this.standard ? other.standard && other.from === this.from : this.equals(other); }
 }
 
-/** what a station may send, without repetition */
+/** what a station may send, without repetition; strict: this text has to be clearer */
 class Expected {
-  texts = []; reports = [];
+  texts = []; strict = [];
   #known = new Set();
 
-  add(text, report = false) {
+  add(text, strict = false) {
     const key = text.standard ? `${text.type} ${text.to} ${text.from} ${text.roger} ${text.end}` : '';
     if (this.texts.length === C.MEMORY_TEXTS || this.#known.has(key)) return;
     this.#known.add(key);
     this.texts.push(text);
-    this.reports.push(report);
+    this.strict.push(strict);
   }
-  #make(type, to, from, roger, end, report) {
+  #make(type, to, from, roger, end, strict) {
     const bits = new Uint8Array(C.MSG_BITS);
     put(bits, 0, C.AP_CALL_BITS, to);
     put(bits, C.AP_CALL_BITS, C.AP_CALL_BITS, from);
@@ -85,10 +89,11 @@ class Expected {
     put(bits, C.GRID4_BIT, C.GRID4_BITS, end);
     put(bits, C.I3_BIT, C.TYPE_BITS, type);
     if (this.#known.has(`${type} ${to} ${from} ${roger} ${end}`)) return;
-    this.add(new Text(bits), report);
+    this.add(new Text(bits), strict);
   }
   addCq(type, to, from, locator) { this.#make(type, to, from, false, locator, false); }
-  addEnds(type, to, from) { for (const end of [RR73, C.MAX_GRID4 + C.REPORT_73, C.MAX_GRID4 + C.REPORT_RRR]) this.#make(type, to, from, false, end, false); }
+  addEnds(type, to, from) { for (const end of ENDS) this.#make(type, to, from, false, end, false); }
+  addCall(type, to, from, locator) { this.#make(type, to, from, false, locator, true); }
   addReports(type, to, from, roger) {
     for (let db = C.MEMORY_REPORT_MIN; db <= C.MEMORY_REPORT_MAX; db++) this.#make(type, to, from, roger, C.MAX_GRID4 + C.REPORT_OFFSET + db, true);
   }
@@ -97,8 +102,9 @@ class Expected {
 /** What was heard in the last slots. For a program that decodes one slot after another; give it to decode() with the number of the slot. */
 export class Memory {
   #slots = new Map();                      // number of a slot -> [{text, freq, time}]
+  #locators = new Map();                   // callsign -> its last locator
 
-  /** forgets everything, for another receiver or band */
+  /** forgets what was heard, for another receiver or band; the locators stay */
   clear() { this.#slots.clear(); }
 
   #heard(slot) { return this.#slots.get(slot) ?? []; }
@@ -115,9 +121,9 @@ export class Memory {
     const places = stations.filter(({last}) => !now.some(text => last.text.sameSender(text)));
     for (const {last} of [...places]) this.#addPartners(slot, last, places);
     return places.map(place => {
-      const {texts, reports} = this.#expect(slot, place.last.text), tones = new Uint8Array(texts.length*C.SYMBOLS);
+      const {texts, strict} = this.#expect(slot, place.last.text), tones = new Uint8Array(texts.length*C.SYMBOLS);
       texts.forEach((text, i) => tones.set(text.tones, i*C.SYMBOLS));
-      return {...place, texts, task: {freq: place.freq, time: place.last.time, tones, reports: Uint8Array.from(reports, Number)}};
+      return {...place, texts, task: {freq: place.freq, time: place.last.time, tones, strict: Uint8Array.from(strict, Number)}};
     });
   }
 
@@ -165,7 +171,22 @@ export class Memory {
       if (asked) list.addReports(type, to, me, true);
       if (told) list.addReports(type, to, me, false);
     }
+    this.#addCalls(slot, last, list);
     return list;
+  }
+
+  /** calls to those that have called CQ or ended a contact in the slots before */
+  #addCalls(slot, {from: me, type}, list) {
+    const locator = this.#locators.get(me), ownSuffix = me % 2;
+    if (locator === undefined) return;
+    for (let back = 1; back <= C.MEMORY_ANSWERS; back += 2) {
+      for (const {text} of this.#heard(slot - back)) {
+        if (!text.standard || !(text.isCq || text.isEnd) || text.from === me || text.from < 2*C.TOKENS) continue;
+        const suffix = text.from % 2;
+        if (suffix && ownSuffix && text.type !== type) continue;            // /P and /R do not go together
+        list.addCall(suffix ? text.type : ownSuffix ? type : C.I3_STANDARD, text.from, me, locator);
+      }
+    }
   }
 
   /** Keeps the signals of this slot and what findExpected() has found at the places. Returns those finds: [{text, freq, time, clear, match, power}] */
@@ -180,6 +201,7 @@ export class Memory {
       now.push(find);
       found.push(find);
     });
+    for (const {text} of now) if (text.standard && text.hasLocator && text.from >= 2*C.TOKENS) this.#locators.set(text.from, text.end);
     this.#slots.set(slot, now);
     for (const old of this.#slots.keys()) if (old <= slot - C.MEMORY_SLOTS || old > slot) this.#slots.delete(old);
     return found;

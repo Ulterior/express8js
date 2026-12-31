@@ -31,7 +31,7 @@ export interface DecodeOptions {
 /** What was heard in the last slots. One for each series of slots; see DecodeOptions */
 export class Memory {
   constructor();
-  /** forgets everything, for another receiver or band */
+  /** forgets what was heard, for another receiver or band; the locators stay */
   clear(): void;
 }
 

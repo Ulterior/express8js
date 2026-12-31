@@ -10,8 +10,12 @@ Two [web pages](#browser) decode live. Try them, there is nothing to install:
 **Decodes signals down to about -23 dB SNR, up to about 1.8 dB weaker than the standard WSJT-X decoder does.** See
 [Sensitivity](https://github.com/Ulterior/express8c#sensitivity) of the C version, which finds the same.
 
+**New in 1.7.1: more expected messages.** When a station has just called `CQ` or ended a contact, the KiwiSDR page now also looks for the stations that may
+[call it](#expected-messages). In 2,693 slots express8c found 1,009 messages more and 18 less. The [mark](#browser) of these confirmed predictions is now `^` instead of
+`+`, which looked like a part of the report. `*` still marks what only the deep search found.
+
 **New in 1.7: the [KiwiSDR page](#live-from-a-kiwisdr) finds about 15% more with extra deep.** It remembers what the last slots have brought and
-looks for [messages that are expected](#expected-messages), such as the next `CQ` of a station that has faded, or its `73`. A `+` marks them. In your
+looks for [messages that are expected](#expected-messages), such as the next `CQ` of a station that has faded, or its `73`. In your
 own program, give the decoder a [`Memory`](#expected-messages). Single recordings decode as before. Messages with `CQ`, `DE` or `QRZ` where the
 sender should be, which were always false, are no longer shown, and callsigns such as `W1MA/1MA` get their country.
 
@@ -47,13 +51,13 @@ JSON, and have a checkbox for the country. 1.3.1 shows fewer
 frequency. Depth 3 and [`--extra-deep`](#--extra-deep) now keep every message that depth 2 finds. Version 1.1.1 found more because
 it no longer [misses strong signals](#why-strong-signals-were-missed).
 
-| Messages in the 54 test recordings | 1.1.0 | 1.1.1 | 1.2.0 | 1.3.0 | 1.4.0 | 1.5.0 | 1.6.0 | 1.7.0 |
-|---|---|---|---|---|---|---|---|---|
-| Depth 1 | 343 | 353 | 353 | 353 | 353 | 353 | 353 | 353 |
-| Depth 2 | 403 | 417 | 430 | 430 | 430 | 430 | 430 | 430 |
-| Depth 3 | 415 | 429 | 447 | 447 | 447 | 447 | 447 | 447 |
-| Depth 2, `--extra-deep` | 444 | 458 | 481 | 490 | 490 | 490 | 491 | 491 |
-| Depth 3, `--extra-deep` | 448 | 464 | 494 | 501 | 502 | 502 | 503 | 503 |
+| Messages in the 54 test recordings | 1.1.0 | 1.1.1 | 1.2.0 | 1.3.0 | 1.4.0 | 1.5.0 | 1.6.0 | 1.7.0 | 1.7.1 |
+|---|---|---|---|---|---|---|---|---|---|
+| Depth 1 | 343 | 353 | 353 | 353 | 353 | 353 | 353 | 353 | 353 |
+| Depth 2 | 403 | 417 | 430 | 430 | 430 | 430 | 430 | 430 | 430 |
+| Depth 3 | 415 | 429 | 447 | 447 | 447 | 447 | 447 | 447 | 447 |
+| Depth 2, `--extra-deep` | 444 | 458 | 481 | 490 | 490 | 490 | 491 | 491 | 491 |
+| Depth 3, `--extra-deep` | 448 | 464 | 494 | 501 | 502 | 502 | 503 | 503 | 503 |
 
 1.2.1 fixes the connection to about half of the KiwiSDR receivers, those at `proxy.kiwisdr.com`, and makes the KiwiSDR page work on
 [GitHub Pages](#github-pages).
@@ -233,7 +237,8 @@ messages they may send:
 
 - what they have sent before,
 - the next steps of their contacts: a report from -26 to +24 dB with or without `R`, `RRR`, `RR73`, `73`,
-- `CQ` with their locator.
+- `CQ` with their locator,
+- a call to each station that has called `CQ` or ended a contact in one of the last two slots of the other half of the minute, if the locator of the caller is known.
 
 It looks near the frequency where the station itself was sending, and on that of its partner. A station that was never heard before cannot be found in this way.
 
@@ -250,12 +255,12 @@ function decodeSlot(samples, startTime) {              // one slot after the oth
 - A `ParallelDecoder` takes the same options.
 - For an expected message, `sync` tells how far it is above chance, in standard deviations, and `quality` the share of the symbols whose strongest
   tone is the right one.
-- Call `memory.clear()` when the receiver or the band changes.
+- Call `memory.clear()` when the receiver or the band changes. The locators of the stations stay.
 - Use it with `extraDeep`. It works without, too, but was not measured there.
 
-In 2,453 slots from KiwiSDR receivers, depth 3 with extra deep, express8c found 92,126 messages, and 13,714 expected ones on top (14.9%). About 1 to 2 in 1,000 of
-these are false. express8js finds practically the same: in 240 of these slots 12,385 messages and 1,381 expected ones, where express8c finds 12,386 and
-1,375. Only a few borderline signals differ. The search takes a few percent more time.
+In 2,453 slots from KiwiSDR receivers, depth 3 with extra deep, express8c found 92,134 messages, and 14,634 expected ones on top (15.9%). About 1 to 2 in 1,000 of
+these are false, and at most 1 in 20 of the calls to a station that has just called `CQ` or ended a contact, which are 4% of them. express8js finds practically the same: in 240 of these slots 12,385 messages and 1,464 expected ones, where express8c finds 12,386 and
+1,457. Only a few borderline signals differ. The search takes a few percent more time.
 [How that was measured](https://github.com/Ulterior/express8c/blob/main/OPTIMIZATIONS.md#expected-messages-version-17)
 
 ### Other functions
@@ -325,8 +330,15 @@ parentPort.on('message', async samples => parentPort.postMessage(await decoder.d
 The [release](https://github.com/Ulterior/express8js/releases) and this repository have two pages in the folder `browser`. Keep the
 folder together: both use the files next to them.
 
-Both show the messages of the last slot, with the numbers they have in the picture. A `*` after the strength marks what only extra deep
-found, and on the KiwiSDR page a `+` marks [expected messages](#expected-messages). The checkbox *country* shows the country of the station that sends a message; point at a message for its zones and local time.
+Both show the messages of the last slot, with the numbers they have in the picture. After the strength there can be a mark:
+
+| Mark | Meaning |
+|---|---|
+| none | Found by the normal decoder |
+| `*` | Deep search: only [extra deep](#--extra-deep) found it |
+| `^` | Confirmed prediction, only on the KiwiSDR page: the page [expected this message](#expected-messages) from what it had heard before, looked for it, and found it in the audio |
+
+The checkbox *country* shows the country of the station that sends a message; point at a message for its zones and local time.
 
 The decoder runs in a worker, with up to 4 more that [help it](#decode-with-several-workers). It sends the messages as the [JSON](#json) that the program prints with `--json`, and with the
 checkbox on, `--cty.dat`. The countries are from [cty.dat](https://www.country-files.com) by Jim Reisert AD1C. For a newer one, replace the
@@ -344,8 +356,8 @@ the messages when it is decoded.
 - **Receiver:** give an address, or leave it empty for any of the 849 in the list. While it runs, the list shows the one in use,
   and you can pick another one there. *Next* takes one at random. If a receiver is full, wants a password or stops, the page goes on to another one.
 - **cf and bw:** centre and width of the passband in Hz.
-- **Expected messages:** with extra deep the page also looks for [messages that are expected](#expected-messages) from the last 2 minutes. They have a
-  `+`. It forgets them when the receiver, the band or the correction of late sound changes.
+- **Expected messages:** with extra deep the page also looks for [messages that are expected](#expected-messages) from the last 2 minutes. Such a
+  confirmed prediction has a `^`. The page starts anew when the receiver, the band or the correction of late sound changes; only the locators stay.
 - **Late sound:** what a receiver and the network delay is found from the messages and corrected, after the first ones were decoded.
 - **The lists** are `kiwi_receivers.js`, and `kiwi_receivers_https.js` with the 36 receivers that have `https`; one address per line. The page
   remembers your settings.
@@ -476,7 +488,7 @@ sox input.wav -r 12000 -c 1 -b 16 slot.wav
 
 One line per message goes to standard output, after a header line. The columns are the fields
 of the [library](#decoderdecodesamples-options); `dr` is `dt`, `nap` is `ap` and `qual` is
-`quality`. A `*` after the `SNR`, like `-24*`, marks messages that only [`--extra-deep`](#--extra-deep) found. At most 200 messages are
+`quality`. A `*` after the `SNR`, like `-24*`, stands for deep search: it marks messages that only [`--extra-deep`](#--extra-deep) found. At most 200 messages are
 printed. The line `elapsed ...` and all error messages go to standard error.
 
 ### JSON
@@ -667,7 +679,7 @@ npm test
 ```
 
 The tests decode the 54 recordings in `test/recordings` at depth 2 and 3 and compare them with the
-reference results in `test/expected`, which are those of express8c 1.7.0. They also send every form of message through the encoder and back, and check
+reference results in `test/expected`, which are those of express8c 1.7.1. They also send every form of message through the encoder and back, and check
 the programs, the connection to a KiwiSDR, and the built files if there are any. `ParallelDecoder` has to give the same
 as `Decoder`, also when its helpers fail. Tested with Node.js 18, 20, 22 and 24.
 

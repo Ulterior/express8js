@@ -261,7 +261,7 @@ function list(messages) {
     const item = document.createElement('li'), country = caller?.country ?? '';
     if (message.startsWith('CQ ')) item.className = 'cq';
     if (caller) item.title = describe(caller);
-    const parts = {number: index, snr: `${snr}${expected ? '+' : extra ? '*' : ' '}`, dt: dt.toFixed(1), freq: freq.toFixed(0), text: message, country: COUNTRY_NAMES[country] ?? country};
+    const parts = {number: index, snr: `${snr}${expected ? '^' : extra ? '*' : ' '}`, dt: dt.toFixed(1), freq: freq.toFixed(0), text: message, country: COUNTRY_NAMES[country] ?? country};
     for (const [name, value] of Object.entries(parts)) {
       const part = document.createElement('span');
       part.className = name;
